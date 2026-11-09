@@ -80,6 +80,26 @@ simulados sem destruir o arquivo original.
 
 ## Pendências do grupo
 
-- Definir prazo, integrantes, responsáveis e critérios acadêmicos.
+- Confirmar prazo e critérios acadêmicos na #1; integrantes e responsáveis estão definidos no backlog.
 - Validar se é exigido implementar o algoritmo de rotas ou uma fonte externa de trânsito.
 - Executar build e testes em Windows/Linux antes de anunciar suporte verificado.
+
+## Próxima evolução aprovada para o backlog
+
+As funcionalidades abaixo estão planejadas nas issues e ainda não fazem parte
+do MVP executável. A distribuição está em [Backlog e responsáveis](BACKLOG.md).
+
+- #2: destravar o mapa com paralelismo em Go, workers limitados, deduplicação,
+  cancelamento e medições antes/depois. Os três workers atuais são o ponto de
+  partida; o trabalho precisa demonstrar onde a execução concorrente melhora o mapa.
+- #11: criar estado de navegação independente da UI, com progresso e manobras OSRM.
+  No Mac, a posição inicial será informada manualmente no mapa e identificada assim.
+- #10: botão “Assumir o volante”, câmera inclinada com carrinho e interface compacta,
+  usando o estado da #11 e o mapa otimizado da #2. Base, rota e clima permanecem
+  alinhados pela mesma transformação; uma projeção 2.5D atende ao escopo.
+- #12: avisos de clima e ocorrências à frente, baseados no progresso da #11 e
+  exibidos em uma faixa no modo da #10, com fonte, horário, distância e prioridade.
+
+As antigas issues de exportação Android/iPhone foram substituídas. A validação em
+macOS, Windows e Linux continua na #9. Previsão por horário (#4), alternativas de
+rota (#5), API de ocorrências (#6–#7) e histórico de busca (#8) completam o backlog.

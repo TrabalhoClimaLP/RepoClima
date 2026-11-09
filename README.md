@@ -74,6 +74,13 @@ associados ao caminho quando estão a até 300 m da geometria. Proximidade não
 confirma a mesma via. Eles ficam na lista de ocorrências; a camada de clima não
 usa ícones de alerta para representar condições meteorológicas.
 
+## Próximas funcionalidades
+
+O [backlog do grupo](docs/BACKLOG.md) prevê melhorias de paralelismo no mapa (#2),
+modo **Assumir o volante** com câmera inclinada e carrinho (#10), progresso e
+manobras (#11) e avisos de clima/ocorrências à frente (#12). São tarefas planejadas;
+o modo de condução ainda não está disponível no MVP.
+
 ## Provedores e atribuição
 
 - **Lugares:** Nominatim/OpenStreetMap, com identificação da aplicação, cache de
@@ -153,7 +160,8 @@ para uma instância por computador, sem sincronização de relatos entre usuári
 
 - [Project do grupo — Kanban e planejamento](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/2)
 - [Decisões e arquitetura](docs/PLANEJAMENTO.md)
-- [Backlog e issues](docs/BACKLOG.md)
+- [Backlog, issues e divisão da equipe](docs/BACKLOG.md)
+- [Project — tarefas por integrante](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/8)
 - [Roteiro de apresentação](docs/APRESENTACAO.md)
 
 Referências: [Nominatim](https://operations.osmfoundation.org/policies/nominatim/),
