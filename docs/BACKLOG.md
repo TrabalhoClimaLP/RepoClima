@@ -25,9 +25,26 @@ abertas. A #3 está em andamento; as demais melhorias permanecem no backlog.
 - **Validação:** `go vet`, testes com `-race`, build e janela online verificados em um clone limpo no Mac.
 - **Próximo passo:** acompanhar a revisão do PR e a integração na principal.
 
-O estado também é identificado pela etiqueta **In progress** na issue. A coluna
-de um GitHub Project não foi alterada: a credencial disponível não possui acesso
-ao serviço Projects.
+O estado está registrado no [Project do grupo](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/2)
+e também pela etiqueta **In progress** na issue. O Project é a referência para
+acompanhar e editar o andamento das tarefas.
+
+## Project do grupo
+
+As 12 issues estão incluídas, junto com o PR #13. Os campos **Prioridade**,
+**Frente** e **Esforço** já estão preenchidos; responsáveis existentes foram preservados.
+
+- [Kanban](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/2): Backlog → Ready → In progress → In review → Done.
+- [Backlog](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/3): tabela de tarefas planejadas ou prontas para assumir.
+- [Prioridades](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/4): issues organizadas de P0 a P3.
+- [Por frente](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/5): organização, mapa/UX, clima/rotas, trânsito/API, qualidade e mobile.
+- [Mobile](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/6): interface compacta, Android e investigação iOS.
+- [Em revisão](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/7): entregas aguardando revisão.
+
+Estado inicial do quadro: #1 em **Ready**, #3 em **In progress**, PR #13 em
+**In review** e as demais dez issues em **Backlog**. A tabela abaixo continua
+como referência de escopo; as alterações de planejamento devem ser acompanhadas
+pelos campos atuais do Project.
 
 A configuração de CI foi preservada em `docs/ci/checks.yml` como template. O
 GitHub recusou sua publicação em `.github/workflows` sem o escopo `workflow`;

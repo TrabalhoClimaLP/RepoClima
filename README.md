@@ -151,6 +151,7 @@ Relatos ficam em `incidents.json` na pasta de dados; no Mac, normalmente
 sem transformar simulações antigas em relatos reais. O aplicativo foi pensado
 para uma instância por computador, sem sincronização de relatos entre usuários.
 
+- [Project do grupo — Kanban e planejamento](https://github.com/orgs/TrabalhoClimaLP/projects/1/views/2)
 - [Decisões e arquitetura](docs/PLANEJAMENTO.md)
 - [Backlog e issues](docs/BACKLOG.md)
 - [Roteiro de apresentação](docs/APRESENTACAO.md)
