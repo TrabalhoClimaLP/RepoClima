@@ -1,0 +1,510 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import journey from "./fixtures/journey.json" with { type: "json" };
+
+// Deterministic provider fixtures are confined to tests. The app uses real APIs.
+const destination = {
+  name: "Parque da Cidade",
+  address: "Parque da Cidade, Brasília, Distrito Federal",
+  position: { lat: -15.8032, lon: -47.9084 },
+};
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/traffic/status", (r) =>
+    r.fulfill({
+      json: {
+        configured: false,
+        provider: "TomTom",
+        tiles: "/api/traffic/tiles/{z}/{x}/{y}.png",
+        attribution: "© TomTom",
+      },
+    }),
+  );
+  await page.route("**/api/weather?**", (r) =>
+    r.fulfill({
+      json: { ...journey.weather[0].weather, at: new Date().toISOString() },
+    }),
+  );
+  await page.route("**/api/places?**", (r) =>
+    r.fulfill({ json: [destination] }),
+  );
+  await page.route("**/api/route-weather", (r) =>
+    r.fulfill({
+      json: {
+        ...journey,
+        weather: journey.weather.map((s) => ({
+          ...s,
+          weather: s.weather
+            ? { ...s.weather, at: new Date().toISOString() }
+            : null,
+        })),
+      },
+    }),
+  );
+  await page.route("**/api/radar", (r) =>
+    r.fulfill({
+      json: {
+        host: "https://tilecache.rainviewer.com",
+        generated: Math.floor(Date.now() / 1000),
+        radar: {
+          past: [
+            {
+              time: Math.floor(Date.now() / 1000) - 600,
+              path: "/v2/radar/test-past",
+            },
+            {
+              time: Math.floor(Date.now() / 1000),
+              path: "/v2/radar/test-current",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route("https://tilecache.rainviewer.com/v2/radar/test-*/**", (r) =>
+    r.fulfill({
+      contentType: "image/png",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: readFileSync(new URL("./fixtures/radar.png", import.meta.url)),
+    }),
+  );
+});
+
+test("destination → GPS → weather preview → navigation → stop", async ({
+  page,
+  context,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page
+    .getByLabel("Destino", { exact: true })
+    .fill("Parque da Cidade, Brasília");
+  await page.getByRole("button", { name: "Buscar destino" }).click();
+  await page
+    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Parque da Cidade" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Iniciar trajeto" }),
+  ).toBeEnabled({ timeout: 20_000 });
+  await page
+    .getByRole("button", { name: "Salvar destino", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Remover destino dos salvos" }),
+  ).toBeVisible();
+  await page.screenshot({ path: "test-results/preview-mobile.png" });
+  await page.getByRole("button", { name: "Iniciar trajeto" }).click();
+  await expect(page.getByRole("button", { name: "Encerrar" })).toBeVisible();
+  await expect(page.locator(".navigation-map")).toHaveAttribute(
+    "data-view",
+    "third-person",
+  );
+  await expect(
+    page.getByLabel("Seu veículo, visto em terceira pessoa"),
+  ).toBeVisible();
+  await expect(page.locator(".rain-atmosphere")).toHaveCount(0);
+  await expect(
+    page.locator(".rain-location-marker:visible").first(),
+  ).toBeVisible();
+  // The car must sit above the dashboard, low in the usable map, after easing.
+  await expect
+    .poll(async () => {
+      const vehicle = await page.locator(".vehicle-marker").boundingBox();
+      const sheet = await page.locator(".driving-sheet").boundingBox();
+      if (!vehicle || !sheet) return false;
+      const center = vehicle.y + vehicle.height / 2;
+      return center < sheet.y - 30 && center > 145 + (sheet.y - 145) * 0.6;
+    })
+    .toBe(true);
+  await expect(page.getByText("GPS ativo", { exact: true })).toBeVisible();
+  const midpoint = journey.route.geometry.coordinates[40];
+  await context.setGeolocation({
+    longitude: midpoint[0],
+    latitude: midpoint[1],
+    accuracy: 5,
+  });
+  await expect(page.locator(".turn-card")).toBeVisible();
+  await page.getByRole("button", { name: "Ver rota inteira" }).click();
+  await expect(page.locator(".navigation-map")).toHaveAttribute(
+    "data-view",
+    "overview",
+  );
+  await page.getByRole("button", { name: "Voltar à navegação" }).click();
+  await expect(page.locator(".navigation-map")).toHaveAttribute(
+    "data-view",
+    "third-person",
+  );
+  await expect
+    .poll(async () => {
+      const car = await page.locator(".vehicle-marker").boundingBox();
+      const panel = await page.locator(".driving-sheet").boundingBox();
+      return (
+        !!car &&
+        !!panel &&
+        car.y + car.height / 2 > 145 + (panel.y - 145) * 0.6 &&
+        car.y + car.height / 2 < panel.y - 30
+      );
+    })
+    .toBe(true);
+  await page.screenshot({ path: "test-results/driving-mobile.png" });
+  await page.getByRole("button", { name: "Encerrar" }).click();
+  await expect(
+    page.getByRole("button", { name: "Iniciar trajeto" }),
+  ).toBeVisible();
+  await expect(page.locator(".vehicle-marker")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("GPS denial keeps the user out of driving mode and offers retry", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "geolocation", {
+      value: {
+        getCurrentPosition: (
+          _success: unknown,
+          error: (e: { code: number; message: string }) => void,
+        ) => error({ code: 1, message: "denied" }),
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ativar GPS" }).click();
+  await expect(page.getByRole("alert")).toContainText("Permita a localização");
+  await expect(page.getByRole("button", { name: "Encerrar" })).toHaveCount(0);
+});
+
+test("radar controls select a timestamp, opacity and visibility", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Radar", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByRole("heading", { name: "O tempo no caminho" }),
+  ).toBeVisible();
+  await dialog.getByLabel("Mostrar chuva no mapa").uncheck();
+  await expect(dialog.getByLabel("Mostrar chuva no mapa")).not.toBeChecked();
+  await dialog.getByLabel("Mostrar chuva no mapa").check();
+  await dialog.locator("#radar-opacity").fill("0.35");
+  await expect(dialog.getByText("35%")).toBeVisible();
+  await dialog.locator("#radar-time").fill("0");
+  await expect(dialog.locator("#radar-time")).toHaveValue("0");
+  await expect(dialog).toContainText(
+    "Sem manchas no mapa não garante ausência de chuva",
+  );
+});
+
+test("saved places have a useful empty state and can start a destination search", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Salvos", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Seus favoritos moram aqui." }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Buscar um destino" }).click();
+  await expect(page.getByLabel("Destino", { exact: true })).toBeVisible();
+});
+
+test("dry weather does not produce rain particles", async ({ page }) => {
+  await page.route("**/api/weather?**", (r) =>
+    r.fulfill({
+      json: {
+        ...journey.weather[0].weather,
+        code: 0,
+        condition: "Céu limpo",
+        precipitation_mm: 0,
+        at: new Date().toISOString(),
+      },
+    }),
+  );
+  await page.goto("/");
+  await expect(page.locator(".top-weather")).toContainText("Céu limpo");
+  await expect(page.locator(".rain-atmosphere")).toHaveAttribute(
+    "data-active",
+    "false",
+  );
+});
+
+test("off-road GPS uses a road entrance without repeated route requests", async ({
+  page,
+  context,
+}) => {
+  const requested = { lat: -15.7889, lon: -47.8828 };
+  await context.setGeolocation({
+    latitude: requested.lat,
+    longitude: requested.lon,
+    accuracy: 5,
+  });
+  let plans = 0;
+  await page.route("**/api/route-weather", (r) => {
+    plans++;
+    return r.fulfill({
+      json: {
+        ...journey,
+        route: {
+          ...journey.route,
+          origin_access: {
+            requested,
+            road_position: {
+              lat: journey.route.geometry.coordinates[0][1],
+              lon: journey.route.geometry.coordinates[0][0],
+            },
+            distance_m: 580,
+            name: "Via próxima",
+          },
+        },
+        weather: journey.weather.map((s) => ({
+          ...s,
+          weather: s.weather
+            ? { ...s.weather, at: new Date().toISOString() }
+            : null,
+        })),
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque da Cidade");
+  await page.getByRole("button", { name: "Buscar destino" }).click();
+  await page
+    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .click();
+  await expect(page.locator(".road-access-note")).toContainText(
+    "via mais próxima",
+  );
+  await expect(
+    page.getByRole("button", { name: "Iniciar trajeto" }),
+  ).toBeEnabled({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Iniciar trajeto" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Siga até a via mais próxima" }),
+  ).toBeVisible();
+  await context.setGeolocation({
+    latitude: requested.lat + 0.0001,
+    longitude: requested.lon,
+    accuracy: 5,
+  });
+  await expect(page.locator(".turn-card")).toContainText("Via próxima");
+  await context.setGeolocation({
+    latitude: requested.lat + 0.0002,
+    longitude: requested.lon,
+    accuracy: 5,
+  });
+  // Allow both GPS fixes through the watch callback; no recalc loop should start.
+  await page.waitForTimeout(1100);
+  expect(plans).toBe(1);
+  await expect(page.locator(".vehicle-marker")).toHaveCSS("width", "38px");
+  await page.getByRole("button", { name: "Encerrar" }).click();
+});
+
+test("desktop shows only the full-window application", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("button", { name: "Para onde vamos?" }),
+  ).toBeVisible();
+  expect(await page.locator(".app").boundingBox()).toMatchObject({
+    x: 0,
+    y: 0,
+    width: 1440,
+    height: 900,
+  });
+  await expect(page.locator(".desktop-intro, .desktop-note")).toHaveCount(0);
+});
+
+test("traffic layer and current speeds can be shown and hidden", async ({
+  page,
+}) => {
+  const now = new Date().toISOString();
+  const traffic = {
+    provider: "TomTom",
+    status: "available",
+    fetched_at: now,
+    samples: [
+      {
+        position: { lat: -15.79, lon: -47.88 },
+        distance_m: 1000,
+        flow: {
+          current_speed_kmh: 15,
+          free_flow_speed_kmh: 60,
+          current_travel_time_s: 120,
+          free_flow_travel_time_s: 30,
+          confidence: 0.9,
+          road_closure: false,
+          severity: "heavy",
+          queried_at: now,
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [-47.88, -15.79],
+              [-47.881, -15.791],
+            ],
+          },
+        },
+      },
+    ],
+  };
+  await page.route("**/api/traffic/status", (r) =>
+    r.fulfill({
+      json: {
+        configured: true,
+        provider: "TomTom",
+        tiles: "/api/traffic/tiles/{z}/{x}/{y}.png",
+        attribution: "© TomTom",
+      },
+    }),
+  );
+  await page.route("**/api/traffic/tiles/**", (r) =>
+    r.fulfill({
+      contentType: "image/png",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: readFileSync(new URL("./fixtures/radar.png", import.meta.url)),
+    }),
+  );
+  await page.route("**/api/route-weather", (r) =>
+    r.fulfill({
+      json: {
+        ...journey,
+        traffic,
+        weather: journey.weather.map((s) => ({
+          ...s,
+          weather: s.weather ? { ...s.weather, at: now } : null,
+        })),
+      },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque da Cidade");
+  await page.getByRole("button", { name: "Buscar destino" }).click();
+  await page
+    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .click();
+  await expect(page.locator(".route-traffic-note")).toContainText(
+    "Trânsito intenso",
+  );
+  await page
+    .getByRole("button", { name: "Trânsito ao vivo", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("TomTom Traffic")).toBeVisible();
+  await expect(dialog.locator(".traffic-speed")).toContainText("15");
+  await dialog.getByLabel("Mostrar trânsito no mapa").uncheck();
+  await expect(dialog.getByLabel("Mostrar trânsito no mapa")).not.toBeChecked();
+  await dialog.getByLabel("Mostrar trânsito no mapa").check();
+  await expect(dialog).toContainText("estimativa OSRM");
+});
+
+test("rain only animates inside the visible radar patch and follows panning", async ({
+  page,
+}) => {
+  await page.route("https://tilecache.rainviewer.com/v2/radar/test-*/**", (r) =>
+    r.fulfill({
+      contentType: "image/png",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: readFileSync(
+        new URL(
+          r.request().url().includes("test-current")
+            ? "./fixtures/radar-patch.png"
+            : "./fixtures/radar.png",
+          import.meta.url,
+        ),
+      ),
+    }),
+  );
+  await page.goto("/");
+  const rain = page.locator(".rain-atmosphere");
+  await expect(rain).toHaveAttribute("data-active", "true", { timeout: 20000 });
+  const westPixels = await rain.evaluate((canvas) => {
+    const node = canvas as HTMLCanvasElement,
+      ctx = node.getContext("2d")!;
+    const data = ctx.getImageData(
+      0,
+      0,
+      Math.floor(node.width * 0.4),
+      node.height,
+    ).data;
+    return data.some((value, index) => index % 4 === 3 && value > 0);
+  });
+  expect(westPixels).toBe(false);
+  await page.mouse.move(160, 330);
+  await page.mouse.down();
+  await page.mouse.move(365, 330, { steps: 8 });
+  await page.mouse.up();
+  await expect(rain).toHaveAttribute("data-active", "false");
+  await page.getByRole("button", { name: "Radar", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("#radar-time").fill("0");
+  await expect(rain).toHaveAttribute("data-active", "false");
+});
+
+test("route weather refresh replaces every point without recalculating the route", async ({
+  page,
+}) => {
+  const now = new Date().toISOString();
+  let updates = 0;
+  const points = Array.from({ length: 11 }, (_, i) => ({
+    position: {
+      lat: journey.route.geometry.coordinates[
+        Math.round((i * (journey.route.geometry.coordinates.length - 1)) / 10)
+      ][1],
+      lon: journey.route.geometry.coordinates[
+        Math.round((i * (journey.route.geometry.coordinates.length - 1)) / 10)
+      ][0],
+    },
+    distance_m: i * 1000,
+    weather: { ...journey.weather[0].weather!, at: now },
+  }));
+  await page.route("**/api/route-weather", (r) =>
+    r.fulfill({
+      json: {
+        ...journey,
+        route: { ...journey.route, distance_m: 10000 },
+        weather: points,
+      },
+    }),
+  );
+  await page.route("**/api/weather/route", (r) => {
+    updates++;
+    return r.fulfill({
+      json: {
+        weather: points.map((p) => ({
+          ...p,
+          weather: {
+            ...p.weather,
+            code: 0,
+            condition: "Céu limpo",
+            temperature_c: 30,
+            precipitation_mm: 0,
+          },
+        })),
+        partial: false,
+        fetched_at: now,
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque");
+  await page.getByRole("button", { name: "Buscar destino" }).click();
+  await page
+    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .click();
+  await expect(page.locator(".route-weather-update")).toContainText(
+    "11 pontos",
+  );
+  await expect(page.locator(".route-weather-marker")).toHaveCount(11);
+  await page
+    .getByRole("button", { name: "Atualizar clima do trajeto" })
+    .click();
+  await expect(page.locator(".weather-timeline")).toContainText("30°");
+  await expect(page.locator(".route-weather-marker")).toHaveCount(11);
+  await expect(page.locator(".rain-location-marker")).toHaveCount(0);
+  expect(updates).toBe(1);
+});

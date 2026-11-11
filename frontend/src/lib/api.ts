@@ -1,0 +1,80 @@
+import type {
+  Coordinate,
+  Journey,
+  Place,
+  Radar,
+  WeatherData,
+  TrafficReport,
+  TrafficStatus,
+  TrafficInput,
+} from "../types";
+
+export async function request<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const timeout = AbortSignal.timeout(38_000);
+  const signal = init.signal
+    ? AbortSignal.any([init.signal, timeout])
+    : timeout;
+  let response: Response;
+  try {
+    response = await fetch(path, { ...init, signal });
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new Error(
+      navigator.onLine
+        ? "A conexão demorou demais. Tente novamente."
+        : "Você está sem conexão. Conecte-se para consultar o trajeto e o clima.",
+    );
+  }
+  const body = await response.json();
+  if (!response.ok)
+    throw new Error(
+      body.error?.message ?? "Não foi possível concluir a consulta.",
+    );
+  return body as T;
+}
+export const planJourney = (
+  origin: Coordinate,
+  destination: Coordinate,
+  signal?: AbortSignal,
+) =>
+  request<Journey>("/api/route-weather", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    // GPSPosition contains metadata that is not part of the coordinate contract.
+    body: JSON.stringify({
+      origin: { lat: origin.lat, lon: origin.lon },
+      destination: { lat: destination.lat, lon: destination.lon },
+    }),
+    signal,
+  });
+export const searchPlaces = (
+  query: string,
+  center: Coordinate,
+  signal?: AbortSignal,
+) =>
+  request<Place[]>(
+    `/api/places?${new URLSearchParams({ q: query, lat: String(center.lat), lon: String(center.lon) })}`,
+    { signal },
+  );
+export const fetchWeather = (position: Coordinate, signal?: AbortSignal) =>
+  request<WeatherData>(`/api/weather?lat=${position.lat}&lon=${position.lon}`, {
+    signal,
+  });
+export const fetchRadar = (signal?: AbortSignal) =>
+  request<Radar>("/api/radar", { signal });
+
+export const fetchTrafficStatus = (signal?: AbortSignal) =>
+  request<TrafficStatus>("/api/traffic/status", { signal });
+export const fetchRouteTraffic = (
+  samples: TrafficInput[],
+  signal?: AbortSignal,
+) =>
+  request<TrafficReport>("/api/traffic/route", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ samples }),
+    signal,
+  });
