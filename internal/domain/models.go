@@ -86,3 +86,41 @@ type Journey struct {
 	Weather   []WeatherPoint
 	Incidents []Incident
 }
+
+// RouteWeatherSummary resume a previsão de uma rota para um horário de saída.
+// RainFraction = RainSamples / WithData; só vale quando WithData > 0.
+type RouteWeatherSummary struct {
+	Departure    time.Time
+	Planned      int // pontos amostrados
+	WithData     int // pontos com previsão válida
+	RainSamples  int // pontos com precipitação >= limiar
+	RainFraction float64
+	MaxPrecipMM  float64
+	AvgTempC     float64
+	Points       []WeatherPoint
+	Partial      bool   // alguns pontos sem previsão
+	Err          string // preenchido quando nenhum ponto teve previsão
+}
+
+func (s RouteWeatherSummary) Available() bool { return s.WithData > 0 }
+
+type RouteOption struct {
+	ID      string // estável dentro da comparação: "r0", "r1", "r2"
+	Route   Route
+	Weather RouteWeatherSummary
+}
+
+type Comparison struct {
+	Departure time.Time
+	Options   []RouteOption
+	ActiveID  string
+}
+
+func (c Comparison) Option(id string) (RouteOption, bool) {
+	for _, o := range c.Options {
+		if o.ID == id {
+			return o, true
+		}
+	}
+	return RouteOption{}, false
+}
