@@ -101,8 +101,13 @@ necessária para os dados de trânsito, independentemente do renderizador.
 
 ## Usar
 
-1. Toque em **Para onde vamos?**, digite um endereço/lugar e envie pela lupa.
-   A busca é explícita, sem requisições por tecla.
+1. Toque em **Para onde vamos?** e digite um endereço/lugar. Com pelo menos três
+   caracteres, as sugestões aparecem após 400 ms sem digitar. A lupa busca na
+   hora; consultas anteriores são canceladas. No teclado, use as setas e Enter.
+   Ao abrir a busca, o app solicita a localização automaticamente e ordena as
+   sugestões retornadas por proximidade, sem exigir toque na bússola. Se o GPS
+   estiver indisponível ou negado, a busca usa o centro visível do mapa e informa
+   essa referência. O cálculo do trajeto solicita uma posição precisa à parte.
 2. Escolha um resultado. O app solicita o GPS para calcular a rota e o clima.
    Também é possível escolher o destino tocando no mapa.
 3. Confira o caminho, as condições nos pontos consultados e toque em
@@ -117,6 +122,19 @@ necessária para os dados de trânsito, independentemente do renderizador.
    transparência e ocultar/exibir a chuva. **Salvos** e **Recentes** ficam somente
    no navegador deste dispositivo.
 7. **Encerrar** desliga o acompanhamento do GPS e volta ao resumo do trajeto.
+
+O botão **Abrir menu** reúne busca, salvos, recentes, radar, trânsito e informações.
+O puxador dos painéis inicial e de destino permite recolher/expandir por toque,
+teclado ou arrasto vertical. Mesmo recolhido, o painel mantém a busca ou o botão
+**Iniciar trajeto** acessível. O mapa permite girar e inclinar com gestos;
+interagir manualmente suspende o acompanhamento, retomado em **Minha localização**.
+
+Histórico, lugares salvos, filtros de radar/trânsito e câmera do mapa ficam em
+`localStorage`, na chave versionada **`paondi_state_v1`**, com validação de dados.
+As listas antigas `repoclima:saved` e `repoclima:recent` são migradas na primeira
+gravação. O menu permite **Limpar histórico** e **Restaurar filtros**; os salvos
+possuem remoção própria. A câmera restaurada não é usada como posição GPS.
+Bloquear o armazenamento não impede o uso da sessão atual.
 
 Brasília é apenas a região inicial do mapa. Ela nunca é usada como se fosse
 sua localização: a origem do trajeto sempre vem do GPS. A interface não contém
@@ -288,7 +306,8 @@ geral 504. Requisições são limitadas em tamanho e herdam cancelamento.
 - A requisição completa tem prazo de 35 segundos. Clientes HTTP têm timeout,
   tamanho máximo de resposta e identificação `User-Agent`.
 - Nominatim é serializado a no máximo uma requisição por segundo, com cache de
-  dez minutos e buscas somente ao enviar o formulário.
+  dez minutos. O autocomplete do frontend usa debounce de 400 ms e cancelamento;
+  o limite global do backend continua valendo para consultas ao provedor.
 - RainViewer tem cache de manifesto de três minutos; os tiles são carregados
   diretamente pelo mapa, para a área visível. Não há pré-carregamento de animações.
 
@@ -369,6 +388,11 @@ Se você já tiver Chromium instalado, use
 `CHROMIUM_PATH=/caminho/para/Chromium npm run test:e2e`.
 Os testes de navegador substituem provedores e GPS por fixtures exclusivamente
 no ambiente de testes. O aplicativo em execução consulta serviços reais.
+
+O QA nativo em **Safari no iOS Simulator** tem instruções em
+[frontend/tests/ios/README.md](frontend/tests/ios/README.md). Ele cobre teclado,
+painel recolhível, gesto no mapa, retomada da localização e menu em um dispositivo
+simulado pelo Xcode, além da emulação mobile dos testes Playwright.
 
 ## Configuração do backend
 

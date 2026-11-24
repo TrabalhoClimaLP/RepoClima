@@ -9,6 +9,24 @@ const destination = {
   position: { lat: -15.8032, lon: -47.9084 },
 };
 test.beforeEach(async ({ page }) => {
+  // Route geometry and gestures use the real map renderer with a local style.
+  const style = {
+    version: 8,
+    sources: {},
+    layers: [
+      {
+        id: "background",
+        type: "background",
+        paint: { "background-color": "#182229" },
+      },
+    ],
+  };
+  await page.route("https://api.mapbox.com/styles/v1/mapbox/dark-v11**", (r) =>
+    r.fulfill({ json: style }),
+  );
+  await page.route("https://tiles.openfreemap.org/styles/liberty", (r) =>
+    r.fulfill({ json: style }),
+  );
   await page.route("**/api/traffic/status", (r) =>
     r.fulfill({
       json: {
@@ -82,7 +100,7 @@ test("destination → GPS → weather preview → navigation → stop", async ({
     .fill("Parque da Cidade, Brasília");
   await page.getByRole("button", { name: "Buscar destino" }).click();
   await page
-    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .getByRole("option", { name: /Parque da Cidade Parque da Cidade/ })
     .click();
   await expect(
     page.getByRole("heading", { name: "Parque da Cidade" }),
@@ -273,7 +291,7 @@ test("off-road GPS uses a road entrance without repeated route requests", async 
   await page.getByLabel("Destino", { exact: true }).fill("Parque da Cidade");
   await page.getByRole("button", { name: "Buscar destino" }).click();
   await page
-    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .getByRole("option", { name: /Parque da Cidade Parque da Cidade/ })
     .click();
   await expect(page.locator(".road-access-note")).toContainText(
     "via mais próxima",
@@ -384,7 +402,7 @@ test("traffic layer and current speeds can be shown and hidden", async ({
   await page.getByLabel("Destino", { exact: true }).fill("Parque da Cidade");
   await page.getByRole("button", { name: "Buscar destino" }).click();
   await page
-    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .getByRole("option", { name: /Parque da Cidade Parque da Cidade/ })
     .click();
   await expect(page.locator(".route-traffic-note")).toContainText(
     "Trânsito intenso",
@@ -494,7 +512,7 @@ test("route weather refresh replaces every point without recalculating the route
   await page.getByLabel("Destino", { exact: true }).fill("Parque");
   await page.getByRole("button", { name: "Buscar destino" }).click();
   await page
-    .getByRole("button", { name: /Parque da Cidade Parque da Cidade/ })
+    .getByRole("option", { name: /Parque da Cidade Parque da Cidade/ })
     .click();
   await expect(page.locator(".route-weather-update")).toContainText(
     "11 pontos",
@@ -507,4 +525,304 @@ test("route weather refresh replaces every point without recalculating the route
   await expect(page.locator(".route-weather-marker")).toHaveCount(11);
   await expect(page.locator(".rain-location-marker")).toHaveCount(0);
   expect(updates).toBe(1);
+});
+
+test("autocomplete debounces typing and immediate submit cancels its pending timer", async ({
+  page,
+}) => {
+  const queries: string[] = [];
+  await page.route("**/api/places?**", (r) => {
+    queries.push(new URL(r.request().url()).searchParams.get("q")!);
+    return r.fulfill({ json: [destination] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.clock.install();
+  const input = page.getByRole("combobox", { name: "Destino", exact: true });
+  await input.fill("Pa");
+  await page.clock.runFor(600);
+  expect(queries).toEqual([]);
+  await input.fill("Par");
+  await page.clock.runFor(200);
+  await input.fill("Parque");
+  await page.clock.runFor(300);
+  expect(queries).toEqual([]);
+  await page.clock.runFor(200);
+  await expect(page.getByRole("option")).toHaveCount(1);
+  expect(queries).toEqual(["Parque"]);
+  await input.fill("Parque da Cidade");
+  await page
+    .getByRole("button", { name: "Buscar destino", exact: true })
+    .click();
+  await expect.poll(() => queries.length).toBe(2);
+  await page.clock.runFor(600);
+  expect(queries).toEqual(["Parque", "Parque da Cidade"]);
+  await input.press("ArrowDown");
+  await expect(page.getByRole("option")).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await input.press("Enter");
+  await expect(
+    page.getByRole("heading", { name: destination.name }),
+  ).toBeVisible();
+});
+
+test("editing a query cancels old results and clearing it hides suggestions", async ({
+  page,
+}) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/places?**", async (r) => {
+    const old = new URL(r.request().url()).searchParams.get("q") === "Antigo";
+    if (old) await gate;
+    await r
+      .fulfill({
+        json: [
+          { ...destination, name: old ? "Resultado antigo" : "Resultado novo" },
+        ],
+      })
+      .catch(() => {});
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  const input = page.getByLabel("Destino", { exact: true });
+  const oldRequest = page.waitForRequest((r) => r.url().includes("q=Antigo"));
+  await input.fill("Antigo");
+  await oldRequest;
+  await input.fill("Novo");
+  await expect(
+    page.getByRole("option", { name: /Resultado novo/ }),
+  ).toBeVisible();
+  release();
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(
+    page.getByRole("option", { name: /Resultado antigo/ }),
+  ).toHaveCount(0);
+  await input.fill("");
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(page.getByText("Encontrando seu próximo destino…")).toHaveCount(
+    0,
+  );
+});
+
+test("drawer clears only history and restores persisted layer preferences", async ({
+  page,
+}) => {
+  await page.addInitScript((place) => {
+    if (localStorage.getItem("paondi_state_v1") !== null) return;
+    localStorage.setItem(
+      "paondi_state_v1",
+      JSON.stringify({
+        version: 1,
+        saved: [place],
+        recent: [place],
+        filters: {
+          radarVisible: false,
+          radarOpacity: 0.35,
+          trafficVisible: false,
+        },
+        map: { lat: -15.79, lon: -47.88, zoom: 14, pitch: 20, bearing: 90 },
+      }),
+    );
+  }, destination);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Menu do RepoClima" });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("button", { name: "Limpar histórico" }).click();
+  await expect(
+    menu.getByRole("button", { name: "Limpar histórico" }),
+  ).toBeDisabled();
+  await menu.getByRole("button", { name: "Restaurar filtros" }).click();
+  await menu.getByRole("button", { name: "Voltar" }).click();
+  await page.reload();
+  const state = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("paondi_state_v1")!),
+  );
+  expect(state.saved).toEqual([destination]);
+  expect(state.recent).toEqual([]);
+  expect(state.filters).toEqual({
+    radarVisible: true,
+    radarOpacity: 0.64,
+    trafficVisible: true,
+  });
+  expect(state.map.bearing).toBeCloseTo(90);
+  expect(state.map.pitch).toBeCloseTo(20);
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  await page
+    .getByRole("button", { name: "Buscar destino", exact: true })
+    .click();
+  const input = page.getByLabel("Destino", { exact: true });
+  await expect(input).toBeFocused();
+  const dialogBounds = await page.getByRole("dialog").boundingBox();
+  expect(dialogBounds?.width).toBe(page.viewportSize()!.width);
+  expect(
+    await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
+  ).toBeGreaterThanOrEqual(16);
+});
+
+test("home and destination sheets collapse without hiding their primary actions", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 402, height: 714 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Recolher painel inicial" }).click();
+  await expect(
+    page.getByRole("button", { name: "Meus lugares", exact: true }),
+  ).toBeHidden();
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque");
+  await page.getByRole("option").click();
+  await expect(
+    page.getByRole("button", { name: "Iniciar trajeto" }),
+  ).toBeEnabled();
+  // In short Safari viewports map controls must not cover the menu trigger.
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  await expect(page.getByRole("dialog", { name: "Menu do RepoClima" })).toBeVisible();
+  await page.getByRole("dialog").getByRole("button", { name: "Voltar" }).click();
+  await page
+    .getByRole("button", { name: "Recolher painel do destino" })
+    .click();
+  await expect(page.locator(".weather-timeline")).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: destination.name }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Iniciar trajeto" }),
+  ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Expandir painel do destino" })
+    .click();
+  await expect(page.locator(".weather-timeline")).toBeVisible();
+});
+
+test("manual rotation pauses GPS following and the location button resumes it", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque");
+  await page.getByRole("option").click();
+  await page.getByRole("button", { name: "Iniciar trajeto" }).click();
+  const map = page.locator(".navigation-map");
+  await expect(map).toHaveAttribute("data-view", "third-person");
+  // Wait for the initial camera before starting a manual gesture.
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem("paondi_state_v1")!).map.pitch,
+      ),
+    )
+    .toBeCloseTo(57);
+  const initialBearing = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("paondi_state_v1")!).map.bearing,
+  );
+  await page.mouse.move(180, 300);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(290, 345, { steps: 12 });
+  await page.mouse.up({ button: "right" });
+  await expect(map).toHaveAttribute("data-view", "overview");
+  await expect
+    .poll(async () =>
+      page.evaluate(
+        () => JSON.parse(localStorage.getItem("paondi_state_v1")!).map.bearing,
+      ),
+    )
+    .not.toBeCloseTo(initialBearing);
+  const midpoint = journey.route.geometry.coordinates[20];
+  await context.setGeolocation({
+    latitude: midpoint[1],
+    longitude: midpoint[0],
+    accuracy: 5,
+  });
+  await expect(map).toHaveAttribute("data-view", "overview");
+  await page.getByRole("button", { name: "Minha localização" }).click();
+  await expect(map).toHaveAttribute("data-view", "third-person");
+  const state = await page.evaluate(() =>
+    JSON.parse(localStorage.getItem("paondi_state_v1")!),
+  );
+  expect(state.filters.radarVisible).toBe(true);
+});
+
+test("suggestions use GPS automatically before touching the compass and rank nearby places first", async ({
+  page,
+  context,
+}) => {
+  const position = { latitude: -15.836, longitude: -48.042, accuracy: 10 };
+  await context.setGeolocation(position);
+  let query: URL | undefined;
+  await page.route("**/api/places?**", (r) => {
+    query = new URL(r.request().url());
+    return r.fulfill({
+      json: [
+        {
+          ...destination,
+          name: "Mercado distante",
+          position: { lat: -15.7, lon: -47.7 },
+        },
+        {
+          ...destination,
+          name: "Mercado próximo",
+          position: { lat: -15.835, lon: -48.042 },
+        },
+      ],
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await expect(
+    page.getByText("Sugestões perto de você", { exact: true }),
+  ).toBeVisible();
+  await page.getByLabel("Destino", { exact: true }).fill("Mercado");
+  await expect(page.getByRole("option")).toHaveCount(2);
+  expect(Number(query!.searchParams.get("lat"))).toBeCloseTo(position.latitude);
+  expect(Number(query!.searchParams.get("lon"))).toBeCloseTo(
+    position.longitude,
+  );
+  await expect(page.getByRole("option").first()).toContainText(
+    "Mercado próximo",
+  );
+  await expect(page.getByRole("option").first()).toContainText("de você");
+});
+
+test("search remains usable around the visible map when location is denied", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem(
+      "paondi_state_v1",
+      JSON.stringify({
+        version: 1,
+        map: { lat: -15.88, lon: -48.01, zoom: 13, bearing: 0, pitch: 0 },
+      }),
+    );
+    Object.defineProperty(navigator, "geolocation", {
+      value: {
+        getCurrentPosition: (
+          _success: unknown,
+          error: (value: { code: number }) => void,
+        ) => error({ code: 1 }),
+      },
+    });
+  });
+  let query: URL | undefined;
+  await page.route("**/api/places?**", (r) => {
+    query = new URL(r.request().url());
+    return r.fulfill({ json: [destination] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await expect(
+    page.getByText("Sugestões perto da área visível do mapa"),
+  ).toBeVisible();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  expect(Number(query!.searchParams.get("lat"))).toBeCloseTo(-15.88);
+  expect(Number(query!.searchParams.get("lon"))).toBeCloseTo(-48.01);
+  await expect(page.getByRole("option")).toContainText("do centro do mapa");
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
