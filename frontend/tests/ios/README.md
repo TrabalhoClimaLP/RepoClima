@@ -54,3 +54,14 @@ novamente com o backend real para validar a entrega conjunta.
   também aprovados.
 - As evidências locais exportadas ficam em `artifacts/qa-daniel-ios/`, ignorado
   pelo Git. O roteiro acima permite gerar novas evidências no computador do grupo.
+- Verificação adicional da busca real: `mercado` representa a categoria de
+  supermercados da TomTom, não uma palavra obrigatória no nome do estabelecimento.
+  A posição de teste na Asa Sul é (-15.813, -47.9005). O teste digita sem lupa
+  nem bússola e espera redes da categoria na lista: **1 teste aprovado, 0 falhas**.
+  A API retornou Comper (340 m), Oba (350 m), Big Box 508 Sul (730 m) e Pão de
+  Açúcar (770 m). As distâncias são em linha reta a partir da posição simulada.
+  As evidências locais são `artifacts/qa-daniel-ios/category-suggestions.json`,
+  `category-summary.json` e `08-category-supermarkets-asa-sul.png` no mesmo diretório.
+- O proxy regional possui testes HTTP para região, ordenação, normalização,
+  deduplicação, cache compartilhado entre prefixos, entrada inválida, credencial
+  não configurada, falha, cancelamento e distinção entre categoria e nome/endereço.

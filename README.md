@@ -285,6 +285,7 @@ Outros endpoints:
 | --- | --- |
 | `GET /api/health` | Saúde do servidor |
 | `GET /api/places?q=...&lat=...&lon=...` | Busca explícita Nominatim |
+| `GET /api/places/suggest?q=...&lat=...&lon=...` | Categorias próximas e autocomplete TomTom; `mode=search` faz busca explícita |
 | `GET /api/weather?lat=...&lon=...` | Clima atual na região visível do mapa |
 | `POST /api/weather/route` | Atualiza até 100 pontos por lote, preservando posição e distância |
 | `GET /api/radar` | Manifesto RainViewer com cache no backend |
@@ -305,9 +306,26 @@ geral 504. Requisições são limitadas em tamanho e herdam cancelamento.
   entre usuários. Cada lote tem limite de oito segundos e cache de um minuto.
 - A requisição completa tem prazo de 35 segundos. Clientes HTTP têm timeout,
   tamanho máximo de resposta e identificação `User-Agent`.
-- Nominatim é serializado a no máximo uma requisição por segundo, com cache de
-  dez minutos. O autocomplete do frontend usa debounce de 400 ms e cancelamento;
-  o limite global do backend continua valendo para consultas ao provedor.
+- O endpoint Nominatim existente continua disponível para buscas explícitas de
+  endereços e a integração de POIs do grupo, com no máximo uma requisição por
+  segundo e cache de dez minutos. Sua
+  [política pública](https://operations.osmfoundation.org/policies/nominatim/)
+  não permite autocomplete; nenhuma consulta automática usa esse provedor.
+- O autocomplete usa [TomTom Search](https://docs.tomtom.com/search-api/documentation/search-service/nearby-search),
+  via proxy Go, com cache de dez minutos, limite de uma consulta por segundo e
+  espera cancelável. `mercado`, `supermercado` e seus prefixos buscam a categoria
+  **supermercados/hipermercados** num raio de 5 km; `mercearia` usa a categoria
+  correspondente. Assim Pão de Açúcar, Big Box, Oba e outras redes podem aparecer
+  sem conter a palavra digitada no nome. O backend confere categoria e distância,
+  descarta rótulos de blocos indevidamente classificados e ordena por proximidade.
+- Nomes e endereços específicos usam a busca preditiva num raio de 15 km. A lupa
+  usa `mode=search`: mantém a categoria local para termos genéricos e permite
+  procurar destinos mais distantes quando o texto é um nome/endereço específico.
+  As distâncias nas sugestões são em linha reta; o trajeto é calculado após selecionar.
+- A Search API usa `TOMTOM_API_KEY` exclusivamente no backend. A chave precisa
+  permitir **Search API**, além de Traffic API quando o trânsito estiver ativo.
+  `TOMTOM_SEARCH_URL` configura a base desse serviço. Sem chave ou com falha de
+  busca, o app informa a indisponibilidade e mantém a escolha do destino no mapa.
 - RainViewer tem cache de manifesto de três minutos; os tiles são carregados
   diretamente pelo mapa, para a área visível. Não há pré-carregamento de animações.
 
@@ -408,8 +426,9 @@ branch privada; outros arquivos de ambiente permanecem ignorados pelo Git.
 | `OSRM_URL` | `https://router.project-osrm.org` |
 | `WEATHER_URL` | `https://api.open-meteo.com` |
 | `GEOCODING_URL` | `https://nominatim.openstreetmap.org` |
+| `TOMTOM_SEARCH_URL` | `https://api.tomtom.com` |
 | `RADAR_URL` | `https://api.rainviewer.com/public/weather-maps.json` |
-| `TOMTOM_API_KEY` | Vazio; ativa Traffic API quando configurado |
+| `TOMTOM_API_KEY` | Vazio; usada por Search API e Traffic API no backend |
 | `TOMTOM_URL` | `https://api.tomtom.com` |
 | `ALLOWED_ORIGIN` | Vazio; acesso pela mesma origem ou proxy Vite |
 

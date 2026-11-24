@@ -171,9 +171,9 @@ export default function App() {
     let active = true;
     // Bias suggestions automatically; routing still requests its own precise fix.
     void getPosition({
-      enableHighAccuracy: false,
-      maximumAge: 60_000,
-      timeout: 8_000,
+      enableHighAccuracy: true,
+      maximumAge: 15_000,
+      timeout: 10_000,
     })
       .then((value) => {
         if (active) setPosition(toGPS(value));
@@ -617,7 +617,7 @@ export default function App() {
     <div className="workspace">
       <div
         ref={app}
-        className={`app ${driving ? "is-driving" : ""} ${picking ? "is-picking" : ""}`}
+        className={`app ${driving ? "is-driving" : ""} ${screen === "preview" ? "is-preview" : ""} ${sheetCollapsed ? "is-sheet-collapsed" : ""} ${picking ? "is-picking" : ""}`}
       >
         <NavigationMap
           ref={map}

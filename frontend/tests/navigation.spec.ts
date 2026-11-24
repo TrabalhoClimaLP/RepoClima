@@ -42,7 +42,7 @@ test.beforeEach(async ({ page }) => {
       json: { ...journey.weather[0].weather, at: new Date().toISOString() },
     }),
   );
-  await page.route("**/api/places?**", (r) =>
+  await page.route("**/api/places**", (r) =>
     r.fulfill({ json: [destination] }),
   );
   await page.route("**/api/route-weather", (r) =>
@@ -531,14 +531,19 @@ test("autocomplete debounces typing and immediate submit cancels its pending tim
   page,
 }) => {
   const queries: string[] = [];
-  await page.route("**/api/places?**", (r) => {
+  const endpoints: string[] = [];
+  await page.route("**/api/places**", (r) => {
     queries.push(new URL(r.request().url()).searchParams.get("q")!);
+    endpoints.push(new URL(r.request().url()).pathname);
     return r.fulfill({ json: [destination] });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Para onde vamos?" }).click();
   await page.clock.install();
   const input = page.getByRole("combobox", { name: "Destino", exact: true });
+  await expect(
+    page.getByText("Sugestões perto de você", { exact: true }),
+  ).toBeVisible();
   await input.fill("Pa");
   await page.clock.runFor(600);
   expect(queries).toEqual([]);
@@ -557,6 +562,7 @@ test("autocomplete debounces typing and immediate submit cancels its pending tim
   await expect.poll(() => queries.length).toBe(2);
   await page.clock.runFor(600);
   expect(queries).toEqual(["Parque", "Parque da Cidade"]);
+  expect(endpoints).toEqual(["/api/places/suggest", "/api/places/suggest"]);
   await input.press("ArrowDown");
   await expect(page.getByRole("option")).toHaveAttribute(
     "aria-selected",
@@ -575,7 +581,7 @@ test("editing a query cancels old results and clearing it hides suggestions", as
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route("**/api/places?**", async (r) => {
+  await page.route("**/api/places**", async (r) => {
     const old = new URL(r.request().url()).searchParams.get("q") === "Antigo";
     if (old) await gate;
     await r
@@ -681,8 +687,13 @@ test("home and destination sheets collapse without hiding their primary actions"
   ).toBeEnabled();
   // In short Safari viewports map controls must not cover the menu trigger.
   await page.getByRole("button", { name: "Abrir menu" }).click();
-  await expect(page.getByRole("dialog", { name: "Menu do RepoClima" })).toBeVisible();
-  await page.getByRole("dialog").getByRole("button", { name: "Voltar" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "Menu do RepoClima" }),
+  ).toBeVisible();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Voltar" })
+    .click();
   await page
     .getByRole("button", { name: "Recolher painel do destino" })
     .click();
@@ -755,7 +766,7 @@ test("suggestions use GPS automatically before touching the compass and rank nea
   const position = { latitude: -15.836, longitude: -48.042, accuracy: 10 };
   await context.setGeolocation(position);
   let query: URL | undefined;
-  await page.route("**/api/places?**", (r) => {
+  await page.route("**/api/places**", (r) => {
     query = new URL(r.request().url());
     return r.fulfill({
       json: [
@@ -810,7 +821,7 @@ test("search remains usable around the visible map when location is denied", asy
     });
   });
   let query: URL | undefined;
-  await page.route("**/api/places?**", (r) => {
+  await page.route("**/api/places**", (r) => {
     query = new URL(r.request().url());
     return r.fulfill({ json: [destination] });
   });

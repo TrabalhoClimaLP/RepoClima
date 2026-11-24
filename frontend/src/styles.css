@@ -257,6 +257,16 @@ button:active:not(:disabled) {
   gap: 10px;
   z-index: 4;
 }
+/* A tall preview sheet leaves room for one compact row above it. */
+.is-preview:not(.is-sheet-collapsed) .map-actions {
+  top: calc(76px + env(safe-area-inset-top));
+  bottom: auto;
+  flex-direction: row;
+  gap: 8px;
+}
+.is-preview:not(.is-sheet-collapsed) .top-weather {
+  display: none;
+}
 .map-action {
   color: #b3c5d2;
   width: 43px;
@@ -2264,4 +2274,10 @@ button:active:not(:disabled) {
   display: flex;
   font-size: 14px;
   min-height: 44px;
+}
+.search-attribution {
+  margin-top: 16px;
+  color: #9ab1c0;
+  font-size: 12px;
+  line-height: 1.5;
 }

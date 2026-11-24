@@ -16,6 +16,7 @@ createServer((req, res) => {
   const payload = {
     "/api/weather": weather,
     "/api/places": [place],
+    "/api/places/suggest": [place],
     "/api/route-weather": { ...fixture, weather: fixture.weather.map(s => ({ ...s, weather })), generated_at: at },
     "/api/weather/route": { weather: fixture.weather.map(s => ({ ...s, weather })), partial: false, generated_at: at },
     "/api/traffic/status": { configured: false, provider: "TomTom", tiles: "/api/traffic/tiles/{z}/{x}/{y}.png", attribution: "© TomTom" },

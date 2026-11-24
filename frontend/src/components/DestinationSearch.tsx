@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, LocateFixed, MapPin, Search } from "lucide-react";
 import type { Coordinate, Place } from "../types";
-import { searchPlaces } from "../lib/api";
+import { suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
 import { Modal } from "./Modal";
 import { distance, formatDistance } from "../lib/navigation";
@@ -33,7 +33,7 @@ export function DestinationSearch({
   const lat = center.lat,
     lon = center.lon;
   const search = useCallback(
-    async (value: string) => {
+    async (value: string, explicit = false) => {
       controller.current?.abort();
       const request = new AbortController();
       controller.current = request;
@@ -41,7 +41,12 @@ export function DestinationSearch({
       setMessage("");
       setResults([]);
       try {
-        const places = await searchPlaces(value, { lat, lon }, request.signal);
+        const places = await suggestPlaces(
+          value,
+          { lat, lon },
+          request.signal,
+          explicit,
+        );
         if (request.signal.aborted) return;
         setResults(
           [...places].sort(
@@ -52,7 +57,9 @@ export function DestinationSearch({
         );
         if (!places.length)
           setMessage(
-            "Nenhum lugar encontrado. Experimente incluir a cidade no endereço.",
+            explicit
+              ? "Nenhum lugar encontrado. Experimente incluir a cidade no endereço."
+              : "Nenhuma sugestão nessa região. Digite mais detalhes ou busque pela lupa.",
           );
       } catch (e) {
         if (!request.signal.aborted) setMessage((e as Error).message);
@@ -69,17 +76,18 @@ export function DestinationSearch({
     setBusy(false);
     setActiveIndex(-1);
     const value = query.trim();
-    if (!composing && value.length >= 3)
+    if (!composing && !locating && value.length >= 3)
       timer.current = setTimeout(() => void search(value), 400);
     return () => {
       if (timer.current !== null) clearTimeout(timer.current);
       controller.current?.abort();
     };
-  }, [query, composing, search]);
+  }, [query, composing, locating, search]);
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (timer.current !== null) clearTimeout(timer.current);
-    if (!composing && query.trim().length >= 3) void search(query.trim());
+    if (!composing && !locating && query.trim().length >= 3)
+      void search(query.trim(), true);
   };
   return (
     <Modal title="Para onde vamos?" onClose={onClose} full>
@@ -146,7 +154,11 @@ export function DestinationSearch({
           autoComplete="off"
           enterKeyHint="search"
         />
-        <button type="submit" aria-label="Buscar destino" disabled={busy}>
+        <button
+          type="submit"
+          aria-label="Buscar destino"
+          disabled={busy || locating}
+        >
           {busy ? <span className="spinner" /> : <Search size={21} />}
         </button>
       </form>
@@ -244,6 +256,13 @@ export function DestinationSearch({
       <button className="text-button map-pick-button" onClick={onPickMap}>
         <MapPin size={18} /> Escolher destino no mapa <ArrowRight size={17} />
       </button>
+      <p className="search-attribution">
+        Locais ©{" "}
+        <a href="https://www.tomtom.com/" target="_blank" rel="noreferrer">
+          TomTom
+        </a>
+        {" · "}Distâncias em linha reta
+      </p>
     </Modal>
   );
 }
