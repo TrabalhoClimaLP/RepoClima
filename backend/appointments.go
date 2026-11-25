@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -317,4 +318,109 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{
 		"notifications": a.appointments.listNotifications(),
 	})
+}
+
+const (
+	defaultCheckInterval = time.Minute
+	lookaheadWindow      = 3 * time.Hour
+	departureBuffer      = 10 * time.Minute
+	schedulerWorkers     = 3
+)
+
+// startAppointmentScheduler inicia o loop periódico de monitoramento em background
+// e encerra graciosamente quando ctx for cancelado.
+func (a *API) startAppointmentScheduler(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = defaultCheckInterval
+	}
+
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				a.checkAppointments(ctx, time.Now().UTC())
+			}
+		}
+	}()
+}
+
+// checkAppointments busca compromissos próximos e os distribui para um worker pool fixo.
+func (a *API) checkAppointments(ctx context.Context, now time.Time) {
+	due := a.appointments.upcomingAppointments(now, lookaheadWindow)
+	if len(due) == 0 {
+		return
+	}
+
+	jobs := make(chan Appointment, len(due))
+	var wg sync.WaitGroup
+
+	workerCount := min(schedulerWorkers, len(due))
+	for range workerCount {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for appt := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				a.evaluateAppointment(ctx, appt, now)
+			}
+		}()
+	}
+
+	for _, appt := range due {
+		jobs <- appt
+	}
+	close(jobs)
+	wg.Wait()
+}
+
+func (a *API) evaluateAppointment(ctx context.Context, appt Appointment, now time.Time) {
+	var wg sync.WaitGroup
+
+	if !appt.DepartureNotified {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+
+			route, err := a.route(checkCtx, []Coordinate{appt.Origin, appt.Destination})
+			if err != nil {
+				return
+			}
+
+			travelDuration := time.Duration(route.DurationS) * time.Second
+			leaveBy := appt.EventTime.Add(-(travelDuration + departureBuffer))
+			if !now.Before(leaveBy) {
+				mins := max(1, int((travelDuration + departureBuffer).Minutes()))
+				msg := fmt.Sprintf("Saia agora para %s: trajeto estimado de ~%d min (com margem de segurança).", appt.Title, mins)
+				_, _ = a.appointments.recordNotification(appt.ID, "departure", "Hora de sair", msg)
+			}
+		}()
+	}
+
+	if appt.IsOutdoor && !appt.WeatherNotified {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+
+			weather, err := a.weather(checkCtx, appt.Destination)
+			if err != nil || !weather.Raining {
+				return
+			}
+
+			msg := fmt.Sprintf("Previsão de chuva (%.1f mm) no destino de %s.", weather.PrecipitationMM, appt.Title)
+			_, _ = a.appointments.recordNotification(appt.ID, "weather", "Alerta de chuva", msg)
+		}()
+	}
+
+	wg.Wait()
 }
