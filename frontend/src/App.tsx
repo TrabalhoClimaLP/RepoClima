@@ -14,9 +14,9 @@ import {
   Crosshair,
   Eye,
   History,
-  Info,
   Layers,
   LocateFixed,
+  Menu,
   MapPin,
   Navigation2,
   Radar as RadarIcon,
@@ -45,7 +45,15 @@ import {
   routeProgress,
   weatherAhead,
 } from "./lib/navigation";
-import { readPlaces, samePlace, writePlaces } from "./lib/storage";
+import {
+  DEFAULT_FILTERS,
+  readAppState,
+  readPlaces,
+  samePlace,
+  writeAppState,
+  writePlaces,
+} from "./lib/storage";
+import type { MapView } from "./lib/storage";
 import { NavigationMap } from "./components/NavigationMap";
 import type { MapHandle } from "./components/NavigationMap";
 import { DestinationSearch } from "./components/DestinationSearch";
@@ -53,6 +61,8 @@ import { Modal } from "./components/Modal";
 import { WeatherIcon } from "./components/WeatherIcon";
 import type { WeatherData } from "./types";
 import { accessToRoad } from "./lib/mapPresentation";
+import { SheetHandle } from "./components/SheetHandle";
+import { AppMenu } from "./components/AppMenu";
 
 import { useRouteWeather } from "./lib/useRouteWeather";
 import { hazard, radarFrameIsLive, rainState } from "./lib/rain";
@@ -60,7 +70,6 @@ import { useTraffic } from "./lib/useTraffic";
 import { trafficAhead, trafficSummary } from "./lib/traffic";
 import { TrafficPanel } from "./components/TrafficPanel";
 
-const INITIAL_CENTER = { lat: -15.7939, lon: -47.8828 };
 function toGPS(value: GeolocationPosition): GPSPosition {
   return {
     lat: value.coords.latitude,
@@ -73,11 +82,12 @@ function toGPS(value: GeolocationPosition): GPSPosition {
 }
 
 export default function App() {
+  const [initialState] = useState(readAppState);
   const [screen, setScreen] = useState<Screen>("home");
   const [position, setPosition] = useState<GPSPosition | null>(null);
   const [destination, setDestination] = useState<Place | null>(null);
   const [journey, setJourney] = useState<Journey | null>(null);
-  const traffic = useTraffic(journey);
+  const traffic = useTraffic(journey, initialState.filters.trafficVisible);
   const routeWeather = useRouteWeather(journey);
   const [trafficOpen, setTrafficOpen] = useState(false);
   const [currentWeather, setCurrentWeather] = useState<WeatherData | null>(
@@ -87,17 +97,25 @@ export default function App() {
   const [weatherBusy, setWeatherBusy] = useState(false);
   const [weatherCheckedAt, setWeatherCheckedAt] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchLocating, setSearchLocating] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [sheetCollapsed, setSheetCollapsed] = useState(false);
   const [library, setLibrary] = useState<"saved" | "recent" | null>(null);
-  const [saved, setSaved] = useState(() => readPlaces("saved"));
-  const [recent, setRecent] = useState(() => readPlaces("recent"));
+  const [saved, setSaved] = useState(initialState.saved);
+  const [recent, setRecent] = useState(initialState.recent);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [radarOpen, setRadarOpen] = useState(false);
   const [radar, setRadar] = useState<Radar | null>(null);
   const [radarIndex, setRadarIndex] = useState(-1);
-  const [radarVisible, setRadarVisible] = useState(true);
-  const radarBeforeDriving = useRef(true);
-  const [viewCenter, setViewCenter] = useState(INITIAL_CENTER);
-  const [radarOpacity, setRadarOpacity] = useState(0.64);
+  const [radarVisible, setRadarVisible] = useState(
+    initialState.filters.radarVisible,
+  );
+  const radarBeforeDriving = useRef(initialState.filters.radarVisible);
+  const [mapView, setMapView] = useState<MapView>(initialState.map);
+  const [viewCenter, setViewCenter] = useState(initialState.map);
+  const [radarOpacity, setRadarOpacity] = useState(
+    initialState.filters.radarOpacity,
+  );
   const [radarError, setRadarError] = useState(false);
   const [radarBusy, setRadarBusy] = useState(false);
   const [busy, setBusy] = useState("");
@@ -124,6 +142,54 @@ export default function App() {
       radarIndex < 0 ? radar.radar.past.length - 1 : radarIndex
     ] ?? null;
   const driving = screen === "driving";
+  useEffect(() => {
+    writeAppState({
+      version: 1,
+      saved,
+      recent,
+      map: mapView,
+      filters: {
+        radarVisible:
+          screen === "driving" || screen === "arrived"
+            ? radarBeforeDriving.current
+            : radarVisible,
+        radarOpacity,
+        trafficVisible: traffic.visible,
+      },
+    });
+  }, [
+    saved,
+    recent,
+    mapView,
+    radarVisible,
+    radarOpacity,
+    traffic.visible,
+    screen,
+  ]);
+  useEffect(() => setSheetCollapsed(false), [screen, destination]);
+  useEffect(() => {
+    setSearchLocating(searchOpen);
+    if (!searchOpen) return;
+    let active = true;
+    // Bias suggestions automatically; routing still requests its own precise fix.
+    void getPosition({
+      enableHighAccuracy: true,
+      maximumAge: 15_000,
+      timeout: 10_000,
+    })
+      .then((value) => {
+        if (active) setPosition(toGPS(value));
+      })
+      .catch(() => {
+        /* Searching remains available around the visible map. */
+      })
+      .finally(() => {
+        if (active) setSearchLocating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [searchOpen]);
   const totalM = journey ? (indexRoute(journey.route).at(-1) ?? 0) : 0;
   const ratio = Math.min(1, progressM / (totalM || 1));
   const remainingS = (journey?.route.duration_s ?? 0) * (1 - ratio);
@@ -380,6 +446,23 @@ export default function App() {
         : "Destino salvo para o próximo caminho.",
     );
   };
+  const clearHistory = () => {
+    setRecent([]);
+    writePlaces("recent", []);
+    setToast("Histórico de destinos limpo.");
+  };
+  const resetFilters = () => {
+    radarBeforeDriving.current = DEFAULT_FILTERS.radarVisible;
+    setRadarVisible(
+      screen === "driving" || screen === "arrived"
+        ? false
+        : DEFAULT_FILTERS.radarVisible,
+    );
+    setRadarOpacity(DEFAULT_FILTERS.radarOpacity);
+    setRadarIndex(-1);
+    traffic.setVisible(DEFAULT_FILTERS.trafficVisible);
+    setToast("Filtros de chuva e trânsito restaurados.");
+  };
 
   // Real GPS only: no timer, demo marker or simulated movement advances a route.
   useEffect(() => {
@@ -544,18 +627,20 @@ export default function App() {
     <div className="workspace">
       <div
         ref={app}
-        className={`app ${driving ? "is-driving" : ""} ${picking ? "is-picking" : ""}`}
+        className={`app ${driving ? "is-driving" : ""} ${screen === "preview" ? "is-preview" : ""} ${sheetCollapsed ? "is-sheet-collapsed" : ""} ${picking ? "is-picking" : ""}`}
       >
         <NavigationMap
           ref={map}
           position={position}
           journey={journey}
           weatherPoints={routeWeather.points}
-          onViewChange={(center) =>
+          initialView={initialState.map}
+          onViewChange={(center) => {
+            setMapView(center);
             setViewCenter((previous) =>
               distance(previous, center) > 400 ? center : previous,
-            )
-          }
+            );
+          }}
           destination={destination}
           screen={screen}
           radarHost={radar?.host ?? ""}
@@ -575,27 +660,26 @@ export default function App() {
           onRadarError={() => setRadarError(true)}
         />
         <div className="map-vignette" />
-        {!driving && (
-          <header className="topbar">
-            <button
-              className="wordmark"
-              onClick={() => setAboutOpen(true)}
-              aria-label="Sobre o RepoClima"
-            >
-              <span className="brand-mark small">
-                r<span>c</span>
-              </span>
-              repo<b>clima</b>
-            </button>
-            <button
-              className="avatar-button"
-              onClick={() => setAboutOpen(true)}
-              aria-label="Informações do aplicativo"
-            >
-              <Info size={20} />
-            </button>
-          </header>
-        )}
+        <header className="topbar" hidden={driving}>
+          <button
+            className="wordmark"
+            onClick={() => setAboutOpen(true)}
+            aria-label="Sobre o RepoClima"
+          >
+            <span className="brand-mark small">
+              r<span>c</span>
+            </span>
+            repo<b>clima</b>
+          </button>
+          <button
+            className="avatar-button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Abrir menu"
+            aria-expanded={menuOpen}
+          >
+            <Menu size={22} />
+          </button>
+        </header>
         {!online && (
           <div className="offline-banner" role="status">
             <WifiOff size={15} /> Sem conexão. Radar e rota podem estar
@@ -723,7 +807,9 @@ export default function App() {
         {!driving && (
           <div className="location-caption">
             <LocateFixed size={12} />
-            {position ? "Sua posição pelo GPS" : "Brasília · região inicial"}
+            {position
+              ? "Sua posição pelo GPS"
+              : "Explore o mapa · GPS desativado"}
           </div>
         )}
         {picking && (
@@ -776,8 +862,16 @@ export default function App() {
           </button>
         )}
         {screen === "home" && (
-          <section ref={sheet} className="bottom-sheet home-sheet">
-            <div className="sheet-grip" />
+          <section
+            ref={sheet}
+            className={`bottom-sheet home-sheet ${sheetCollapsed ? "is-collapsed" : ""}`}
+          >
+            <SheetHandle
+              collapsed={sheetCollapsed}
+              onChange={setSheetCollapsed}
+              controls="home-sheet-details"
+              label="painel inicial"
+            />
             <button
               className="destination-button"
               onClick={() => setSearchOpen(true)}
@@ -788,25 +882,35 @@ export default function App() {
                 <ArrowRight size={20} />
               </span>
             </button>
-            <div className="quick-actions">
-              <button onClick={() => setLibrary("saved")}>
-                <Bookmark size={18} />
-                <span>Meus lugares</span>
-              </button>
-              <button onClick={() => setLibrary("recent")}>
-                <History size={18} />
-                <span>Recentes</span>
-              </button>
-              <button onClick={() => void locate()}>
-                <LocateFixed size={18} />
-                <span>{position ? "GPS conectado" : "Ativar GPS"}</span>
-              </button>
+            <div id="home-sheet-details" hidden={sheetCollapsed}>
+              <div className="quick-actions">
+                <button onClick={() => setLibrary("saved")}>
+                  <Bookmark size={18} />
+                  <span>Meus lugares</span>
+                </button>
+                <button onClick={() => setLibrary("recent")}>
+                  <History size={18} />
+                  <span>Recentes</span>
+                </button>
+                <button onClick={() => void locate()}>
+                  <LocateFixed size={18} />
+                  <span>{position ? "GPS conectado" : "Ativar GPS"}</span>
+                </button>
+              </div>
             </div>
           </section>
         )}
         {screen === "preview" && journey && destination && (
-          <section ref={sheet} className="bottom-sheet route-sheet">
-            <div className="sheet-grip" />
+          <section
+            ref={sheet}
+            className={`bottom-sheet route-sheet ${sheetCollapsed ? "is-collapsed" : ""}`}
+          >
+            <SheetHandle
+              collapsed={sheetCollapsed}
+              onChange={setSheetCollapsed}
+              controls="route-sheet-details"
+              label="painel do destino"
+            />
             <div className="destination-heading">
               <span className="destination-pin">
                 <MapPin size={21} />
@@ -849,80 +953,82 @@ export default function App() {
                 {formatTime(Date.now() + journey.route.duration_s * 1000)}
               </span>
             </div>
-            {traffic.status?.configured && (
-              <button
-                className="route-traffic-note"
-                onClick={() => setTrafficOpen(true)}
-              >
-                <CarFront size={17} />
-                <span>
-                  {traffic.error
-                    ? "Trânsito indisponível"
-                    : trafficSummary(traffic.report)}
-                </span>
-                <ChevronRight size={15} />
-              </button>
-            )}
-            <div
-              className={`route-weather-note ${wetSamples.length ? "rainy" : ""}`}
-            >
-              <CloudRain size={18} />
-              <span>{weatherHeading}</span>
-            </div>
-            <div className="weather-timeline">
-              {routeWeather.points.map((sample, i) => (
-                <div key={i}>
-                  <small>
-                    {i === 0
-                      ? "Saída"
-                      : i === routeWeather.points.length - 1
-                        ? "Destino"
-                        : formatDistance(sample.distance_m)}
-                  </small>
-                  <WeatherIcon
-                    code={sample.weather?.code}
-                    raining={rainState(sample.weather) === "rain"}
-                    isDay={sample.weather?.is_day}
-                  />
-                  <strong>
-                    {sample.weather
-                      ? `${Math.round(sample.weather.temperature_c)}°`
-                      : "—"}
-                  </strong>
+            <div id="route-sheet-details" hidden={sheetCollapsed}>
+              {traffic.status?.configured && (
+                <button
+                  className="route-traffic-note"
+                  onClick={() => setTrafficOpen(true)}
+                >
+                  <CarFront size={17} />
                   <span>
-                    {sample.weather
-                      ? `${sample.weather.precipitation_mm.toLocaleString("pt-BR")} mm`
-                      : "Sem dados"}
+                    {traffic.error
+                      ? "Trânsito indisponível"
+                      : trafficSummary(traffic.report)}
                   </span>
-                  <span className="sample-visibility">
-                    <Eye size={11} />{" "}
-                    {sample.weather?.visibility_m != null
-                      ? formatDistance(sample.weather.visibility_m)
-                      : "—"}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div className="route-weather-update">
-              <span>
-                {routeWeather.points.length} pontos ·{" "}
-                {routeWeather.error
-                  ? "Atualização parcial"
-                  : routeWeather.updatedAt
-                    ? `Consultado ${formatTime(routeWeather.updatedAt)}`
-                    : "Consultando"}
-              </span>
-              <button
-                className="icon-button"
-                aria-label="Atualizar clima do trajeto"
-                disabled={routeWeather.busy}
-                onClick={() => void routeWeather.refresh()}
+                  <ChevronRight size={15} />
+                </button>
+              )}
+              <div
+                className={`route-weather-note ${wetSamples.length ? "rainy" : ""}`}
               >
-                <RefreshCw
-                  size={14}
-                  className={routeWeather.busy ? "spinning" : ""}
-                />
-              </button>
+                <CloudRain size={18} />
+                <span>{weatherHeading}</span>
+              </div>
+              <div className="weather-timeline">
+                {routeWeather.points.map((sample, i) => (
+                  <div key={i}>
+                    <small>
+                      {i === 0
+                        ? "Saída"
+                        : i === routeWeather.points.length - 1
+                          ? "Destino"
+                          : formatDistance(sample.distance_m)}
+                    </small>
+                    <WeatherIcon
+                      code={sample.weather?.code}
+                      raining={rainState(sample.weather) === "rain"}
+                      isDay={sample.weather?.is_day}
+                    />
+                    <strong>
+                      {sample.weather
+                        ? `${Math.round(sample.weather.temperature_c)}°`
+                        : "—"}
+                    </strong>
+                    <span>
+                      {sample.weather
+                        ? `${sample.weather.precipitation_mm.toLocaleString("pt-BR")} mm`
+                        : "Sem dados"}
+                    </span>
+                    <span className="sample-visibility">
+                      <Eye size={11} />{" "}
+                      {sample.weather?.visibility_m != null
+                        ? formatDistance(sample.weather.visibility_m)
+                        : "—"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="route-weather-update">
+                <span>
+                  {routeWeather.points.length} pontos ·{" "}
+                  {routeWeather.error
+                    ? "Atualização parcial"
+                    : routeWeather.updatedAt
+                      ? `Consultado ${formatTime(routeWeather.updatedAt)}`
+                      : "Consultando"}
+                </span>
+                <button
+                  className="icon-button"
+                  aria-label="Atualizar clima do trajeto"
+                  disabled={routeWeather.busy}
+                  onClick={() => void routeWeather.refresh()}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={routeWeather.busy ? "spinning" : ""}
+                  />
+                </button>
+              </div>
             </div>
             <button
               className="primary-button"
@@ -1103,10 +1209,25 @@ export default function App() {
             {toast}
           </div>
         )}
+        {menuOpen && (
+          <AppMenu
+            onClose={() => setMenuOpen(false)}
+            onSearch={() => setSearchOpen(true)}
+            onSaved={() => setLibrary("saved")}
+            onRecent={() => setLibrary("recent")}
+            onRadar={() => setRadarOpen(true)}
+            onTraffic={() => setTrafficOpen(true)}
+            onAbout={() => setAboutOpen(true)}
+            onClearHistory={clearHistory}
+            onResetFilters={resetFilters}
+            recentCount={recent.length}
+          />
+        )}
         {searchOpen && (
           <DestinationSearch
-            center={position ?? INITIAL_CENTER}
+            center={position ?? viewCenter}
             located={!!position}
+            locating={searchLocating}
             onChoose={(place) => void chooseDestination(place)}
             onClose={() => setSearchOpen(false)}
             onPickMap={() => {
@@ -1126,6 +1247,14 @@ export default function App() {
                 ? "Seus lugares, sempre por perto."
                 : "Todo caminho deixa uma lembrança."}
             </p>
+            {library === "recent" && recent.length > 0 && (
+              <button
+                className="text-button clear-history"
+                onClick={clearHistory}
+              >
+                Limpar histórico
+              </button>
+            )}
             {(library === "saved" ? saved : recent).length ? (
               <div className="place-list">
                 {(library === "saved" ? saved : recent).map((place, i) => (
@@ -1242,7 +1371,10 @@ export default function App() {
               <input
                 type="checkbox"
                 checked={radarVisible}
-                onChange={(e) => setRadarVisible(e.target.checked)}
+                onChange={(e) => {
+                  radarBeforeDriving.current = e.target.checked;
+                  setRadarVisible(e.target.checked);
+                }}
               />
               <span className="toggle-track" />
             </label>

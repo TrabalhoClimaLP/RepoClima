@@ -167,7 +167,9 @@ export function gpsError(error: GeolocationPositionError | Error) {
   }
   return error.message;
 }
-export function getPosition(): Promise<GeolocationPosition> {
+export function getPosition(
+  options: PositionOptions = {},
+): Promise<GeolocationPosition> {
   if (!window.isSecureContext)
     return Promise.reject(
       new Error("Para usar o GPS no celular, abra o app por HTTPS."),
@@ -181,6 +183,7 @@ export function getPosition(): Promise<GeolocationPosition> {
       enableHighAccuracy: true,
       timeout: 15_000,
       maximumAge: 5_000,
+      ...options,
     }),
   );
 }
