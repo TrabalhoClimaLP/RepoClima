@@ -8,6 +8,9 @@ frontend/dev-dist/
 frontend/.certs/
 frontend/playwright-report/
 frontend/test-results/
+frontend/tests/ios/*.xcodeproj/
+frontend/tests/ios/DerivedData/
+*.xcresult/
 backend/bin/
 artifacts/
 *.log

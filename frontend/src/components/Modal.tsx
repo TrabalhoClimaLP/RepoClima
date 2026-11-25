@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, X } from "lucide-react";
 export function Modal({
@@ -6,21 +6,26 @@ export function Modal({
   onClose,
   children,
   full = false,
+  drawer = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   full?: boolean;
+  drawer?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    dialog.current?.showModal();
-    return () => dialog.current?.close();
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    element?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    return () => element?.close();
   }, []);
   return (
     <dialog
       ref={dialog}
-      className={`modal ${full ? "full-modal" : ""}`}
+      className={`modal ${full ? "full-modal" : ""} ${drawer ? "drawer-modal" : ""}`}
+      aria-label={title}
       onCancel={(e) => {
         e.preventDefault();
         onClose();

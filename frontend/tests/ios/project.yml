@@ -1,0 +1,35 @@
+name: RepoClimaQA
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: NO
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  RepoClimaQAHost:
+    type: application
+    platform: iOS
+    sources: [Host.swift]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.unb.repoclima.qahost
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  RepoClimaQATests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [NativeFlowTests.swift]
+    dependencies:
+      - target: RepoClimaQAHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.unb.repoclima.qatests
+        TEST_TARGET_NAME: RepoClimaQAHost
+schemes:
+  RepoClimaQA:
+    build:
+      targets:
+        RepoClimaQAHost: all
+    test:
+      targets: [RepoClimaQATests]
