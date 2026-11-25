@@ -8,6 +8,7 @@ const wet: WeatherData = {
   code: 61,
   condition: "Chuva",
   precipitation_mm: 1,
+  raining: true,
   interval_s: 900,
   visibility_m: 8000,
   visibility_at: null,

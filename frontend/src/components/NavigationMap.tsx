@@ -22,6 +22,7 @@ import {
 } from "../lib/mapPresentation";
 import { distance, formatDistance, formatTime } from "../lib/navigation";
 import { RainAtmosphere } from "./RainAtmosphere";
+import { rainState } from "../lib/rain";
 import { freshTrafficSample } from "../lib/traffic";
 import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
@@ -42,6 +43,7 @@ interface Props {
   radarHost: string;
   radarFrame: RadarFrame | null;
   radarVisible: boolean;
+  radarLive: boolean;
   radarOpacity: number;
   trafficConfigured: boolean;
   trafficVisible: boolean;
@@ -523,11 +525,8 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         features: props.weatherPoints.map((sample) => ({
           type: "Feature",
           properties: {
-            rain:
-              !!sample.weather &&
-              (sample.weather.condition === "Chuva" ||
-                sample.weather.condition === "Trovoadas"),
-            known: !!sample.weather,
+            rain: rainState(sample.weather) === "rain",
+            known: rainState(sample.weather) !== "unknown",
           },
           geometry: {
             type: "Point",
@@ -537,21 +536,21 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       });
       for (const sample of props.weatherPoints) {
         const weather = sample.weather;
-        const wet =
-          !!weather &&
-          (weather.condition === "Chuva" || weather.condition === "Trovoadas");
+        const state = rainState(weather);
+        const wet = state === "rain";
         const element = document.createElement("button");
         element.type = "button";
-        element.className = `route-weather-marker ${!weather ? "unknown-location-marker" : wet ? "rain-location-marker" : "clear-location-marker"}`;
+        element.className = `route-weather-marker ${state === "unknown" ? "unknown-location-marker" : wet ? "rain-location-marker" : "clear-location-marker"}`;
         const sun = `<svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><circle cx="14" cy="14" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M14 2v3m0 18v3M2 14h3m18 0h3M5.5 5.5l2 2m13 13 2 2m0-17-2 2m-13 13-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
         const cloud = `<svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M7 21a6 6 0 0 1 0-12 8 8 0 0 1 15 1 5.5 5.5 0 0 1-1 11Z" stroke="currentColor" stroke-width="1.6" fill="#294857"/></svg>`;
-        element.innerHTML = !weather
-          ? "?"
-          : wet
-            ? rainMarkup
-            : weather.code === 0
-              ? sun
-              : cloud;
+        element.innerHTML =
+          state === "unknown" || !weather
+            ? "?"
+            : wet
+              ? rainMarkup
+              : weather.code === 0
+                ? sun
+                : cloud;
         element.setAttribute(
           "aria-label",
           `${formatDistance(sample.distance_m)} do trajeto: ${weather?.condition ?? "clima indisponível"}${weather ? `, ${Math.round(weather.temperature_c)} graus` : ""}`,
@@ -727,6 +726,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           map={ready ? map.current : null}
           host={props.radarHost}
           frame={props.radarFrame}
+          live={props.radarLive}
           enabled={
             props.radarVisible && props.radarOpacity > 0 && !reducedMotion
           }

@@ -1,4 +1,5 @@
 import type { Coordinate, Journey, Maneuver, RoadRoute } from "../types";
+import { hazard } from "./rain";
 
 const R = 6_371_008.8;
 const rad = (v: number) => (v * Math.PI) / 180;
@@ -135,12 +136,7 @@ export function instruction(step?: Maneuver) {
 export function weatherAhead(journey: Journey, progressM: number) {
   return journey.weather.find(
     (sample) =>
-      sample.distance_m >= progressM - 100 &&
-      sample.weather &&
-      (sample.weather.precipitation_mm > 0 ||
-        sample.weather.code >= 95 ||
-        (sample.weather.visibility_m !== null &&
-          sample.weather.visibility_m < 1000)),
+      sample.distance_m >= progressM - 100 && hazard(sample.weather) !== null,
   );
 }
 export function formatDistance(m: number) {
