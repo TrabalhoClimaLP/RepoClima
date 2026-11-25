@@ -41,7 +41,7 @@ func decodeWeather(body weatherResponse) (WeatherData, error) {
 		return WeatherData{}, errors.New("missing weather data or invalid units")
 	}
 	raining := isRaining(*c.Code, *c.Rain)
-	data := WeatherData{TemperatureC: *c.Temperature, Code: *c.Code, Condition: condition(*c.Code, raining), PrecipitationMM: *c.Rain, Raining: raining, IntervalS: c.Interval, IsDay: *c.IsDay == 1, At: time.Unix(*c.Time, 0).UTC(), Source: "Open-Meteo"}
+	data := WeatherData{TemperatureC: *c.Temperature, Code: *c.Code, Condition: condition(*c.Code, raining), PrecipitationMM: *c.Rain, Raining: raining, IntervalS: c.Interval, IsDay: *c.IsDay == 1, At: time.Unix(*c.Time, 0).UTC(), Source: primarySource}
 	// Visibility is hourly model output. Keep its own timestamp and never replace
 	// a missing observation with zero visibility or a made-up clear-sky value.
 	best := int64(3601)
@@ -110,17 +110,48 @@ func (a *API) weatherPool(ctx context.Context, points []WeatherSample) []Weather
 	return result
 }
 func weatherKey(p Coordinate) string { return fmt.Sprintf("%.4f,%.4f", p.Lat, p.Lon) }
+
+// Consulta as duas fontes em paralelo e guarda no cache o resultado consolidado.
+// Se uma falhar ou estourar o tempo, a outra responde sozinha.
 func (a *API) weatherBatch(ctx context.Context, points []Coordinate) []WeatherSample {
 	result := make([]WeatherSample, len(points))
 	for i, p := range points {
 		result[i] = WeatherSample{Position: p, Error: "Clima indisponível neste trecho."}
 	}
-	child, cancel := context.WithTimeout(ctx, 8*time.Second)
+	child, cancel := context.WithTimeout(ctx, a.weatherTimeout)
 	defer cancel()
+	var primary []*WeatherData
+	var second []*metHour
+	var sources sync.WaitGroup
+	sources.Add(2)
+	go func() { defer sources.Done(); primary = a.openMeteoBatch(child, points) }()
+	go func() { defer sources.Done(); second = a.metNorwayBatch(child, points) }()
+	sources.Wait()
+	now := time.Now()
+	for i := range points {
+		data := consolidate(primary[i], second[i], now)
+		if data == nil {
+			continue
+		}
+		result[i].Weather = data
+		result[i].Error = ""
+		a.weatherMu.Lock()
+		if len(a.weatherCache) > 5000 {
+			clear(a.weatherCache)
+		}
+		a.weatherCache[weatherKey(points[i])] = weatherCacheEntry{*data, now.Add(time.Minute)}
+		a.weatherMu.Unlock()
+	}
+	return result
+}
+
+// Fonte principal: um lote de até 25 pontos por requisição. nil = sem dado.
+func (a *API) openMeteoBatch(ctx context.Context, points []Coordinate) []*WeatherData {
+	result := make([]*WeatherData, len(points))
 	select {
 	case a.slots <- struct{}{}:
 		defer func() { <-a.slots }()
-	case <-child.Done():
+	case <-ctx.Done():
 		return result
 	}
 	lat, lon := make([]string, len(points)), make([]string, len(points))
@@ -130,7 +161,7 @@ func (a *API) weatherBatch(ctx context.Context, points []Coordinate) []WeatherSa
 	}
 	query := url.Values{"latitude": {strings.Join(lat, ",")}, "longitude": {strings.Join(lon, ",")}, "current": {"temperature_2m,weather_code,precipitation,is_day"}, "hourly": {"visibility"}, "forecast_days": {"1"}, "timezone": {"GMT"}, "timeformat": {"unixtime"}}
 	var raw json.RawMessage
-	if err := a.get(child, strings.TrimRight(a.weatherURL, "/")+"/v1/forecast?"+query.Encode(), &raw); err != nil {
+	if err := a.get(ctx, strings.TrimRight(a.weatherURL, "/")+"/v1/forecast?"+query.Encode(), &raw); err != nil {
 		return result
 	}
 	var bodies []weatherResponse
@@ -148,18 +179,9 @@ func (a *API) weatherBatch(ctx context.Context, points []Coordinate) []WeatherSa
 		return result
 	}
 	for i, body := range bodies {
-		data, err := decodeWeather(body)
-		if err != nil {
-			continue
+		if data, err := decodeWeather(body); err == nil {
+			result[i] = &data
 		}
-		result[i].Weather = &data
-		result[i].Error = ""
-		a.weatherMu.Lock()
-		if len(a.weatherCache) > 5000 {
-			clear(a.weatherCache)
-		}
-		a.weatherCache[weatherKey(points[i])] = weatherCacheEntry{data, time.Now().Add(time.Minute)}
-		a.weatherMu.Unlock()
 	}
 	return result
 }
