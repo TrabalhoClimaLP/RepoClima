@@ -12,6 +12,8 @@ export interface WeatherData {
   code: number;
   condition: string;
   precipitation_mm: number;
+  // Chuva ativa segundo o backend: precipitação medida no intervalo.
+  raining: boolean;
   interval_s: number;
   visibility_m: number | null;
   visibility_at: string | null;

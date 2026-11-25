@@ -40,5 +40,8 @@ describe("rain follows radar geography, not GPS weather", () => {
     expect(rainAppearance(heavy).length).toBeLessThan(10);
     expect(rainAppearance(0).density).toBe(0);
     expect(radarColorStrength(255, 68, 0, 0)).toBe(0);
+    // Eco fraco (bege, abaixo de 15 dBZ) não gera gotas.
+    expect(radarColorStrength(222, 208, 151, 190)).toBe(0);
+    expect(radarColorStrength(130, 123, 105, 73)).toBe(0);
   });
 });
