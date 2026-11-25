@@ -40,7 +40,8 @@ func decodeWeather(body weatherResponse) (WeatherData, error) {
 	if c.Time == nil || c.Temperature == nil || c.Code == nil || c.Rain == nil || c.IsDay == nil || body.Units.Temperature != "°C" || body.Units.Rain != "mm" || *c.Rain < 0 || *c.Code < 0 || *c.Code > 99 || (*c.IsDay != 0 && *c.IsDay != 1) || c.Interval <= 0 {
 		return WeatherData{}, errors.New("missing weather data or invalid units")
 	}
-	data := WeatherData{TemperatureC: *c.Temperature, Code: *c.Code, Condition: condition(*c.Code), PrecipitationMM: *c.Rain, IntervalS: c.Interval, IsDay: *c.IsDay == 1, At: time.Unix(*c.Time, 0).UTC(), Source: "Open-Meteo"}
+	raining := isRaining(*c.Code, *c.Rain)
+	data := WeatherData{TemperatureC: *c.Temperature, Code: *c.Code, Condition: condition(*c.Code, raining), PrecipitationMM: *c.Rain, Raining: raining, IntervalS: c.Interval, IsDay: *c.IsDay == 1, At: time.Unix(*c.Time, 0).UTC(), Source: "Open-Meteo"}
 	// Visibility is hourly model output. Keep its own timestamp and never replace
 	// a missing observation with zero visibility or a made-up clear-sky value.
 	best := int64(3601)

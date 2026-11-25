@@ -15,15 +15,17 @@ interface Props {
   host: string;
   frame: RadarFrame | null;
   enabled: boolean;
+  // false para quadro histórico ou atrasado: a mancha fica, as gotas não.
+  live: boolean;
 }
 
 // Screen-space particles, clipped by geographic radar pixels on every frame.
 // unproject() follows pan, zoom, rotation and pitch, including free map browsing.
-export function RainAtmosphere({ map, host, frame, enabled }: Props) {
+export function RainAtmosphere({ map, host, frame, enabled, live }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const element = canvas.current;
-    if (!enabled || !map || !frame || !host || !element) return;
+    if (!enabled || !live || !map || !frame || !host || !element) return;
     const context = element.getContext("2d");
     if (!context) return;
     const controller = new AbortController();
@@ -155,8 +157,9 @@ export function RainAtmosphere({ map, host, frame, enabled }: Props) {
       map.off("moveend", scan);
       map.off("resize", resize);
       context.clearRect(0, 0, width, height);
+      element.dataset.active = "false";
     };
-  }, [map, host, frame?.path, enabled]);
+  }, [map, host, frame?.path, enabled, live]);
   if (!enabled || !map || !frame) return null;
   return (
     <canvas

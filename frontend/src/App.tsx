@@ -55,6 +55,7 @@ import type { WeatherData } from "./types";
 import { accessToRoad } from "./lib/mapPresentation";
 
 import { useRouteWeather } from "./lib/useRouteWeather";
+import { hazard, radarFrameIsLive, rainState } from "./lib/rain";
 import { useTraffic } from "./lib/useTraffic";
 import { trafficAhead, trafficSummary } from "./lib/traffic";
 import { TrafficPanel } from "./components/TrafficPanel";
@@ -84,6 +85,7 @@ export default function App() {
   );
   const [weatherError, setWeatherError] = useState(false);
   const [weatherBusy, setWeatherBusy] = useState(false);
+  const [weatherCheckedAt, setWeatherCheckedAt] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [library, setLibrary] = useState<"saved" | "recent" | null>(null);
   const [saved, setSaved] = useState(() => readPlaces("saved"));
@@ -138,11 +140,14 @@ export default function App() {
   const routeIsSaved = destination
     ? saved.some((p) => samePlace(p, destination))
     : false;
-  const wetSamples =
-    routeWeather.points.filter(
-      (s) =>
-        s.weather && (s.weather.precipitation_mm > 0 || s.weather.code >= 95),
-    ) ?? [];
+  const aheadHazard = hazard(ahead?.weather);
+  const wetSamples = routeWeather.points.filter(
+    (s) => rainState(s.weather) === "rain",
+  );
+  const weatherUnknown = routeWeather.points.some(
+    (s) => rainState(s.weather) === "unknown",
+  );
+  const radarLive = radarFrameIsLive(radar, radarIndex);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -212,6 +217,7 @@ export default function App() {
         const value = await fetchWeather(point, signal);
         if (!signal?.aborted) {
           setCurrentWeather(value);
+          setWeatherCheckedAt(Date.now());
           setWeatherError(false);
         }
       } catch {
@@ -524,10 +530,14 @@ export default function App() {
   ) : (
     <ArrowUp size={38} />
   );
-  const weatherHeading = routeWeather.partial
-    ? "Clima parcialmente disponível"
-    : wetSamples.length
-      ? "Chuva em trechos do caminho"
+  // Chuva conhecida aparece mesmo com pontos sem dados; "sem chuva" exige
+  // que todos os pontos sejam conhecidos.
+  const weatherHeading = wetSamples.length
+    ? weatherUnknown
+      ? "Chuva em trechos · alguns pontos sem dados"
+      : "Chuva em trechos do caminho"
+    : weatherUnknown
+      ? "Clima parcialmente disponível"
       : "Sem chuva nos pontos consultados";
 
   return (
@@ -551,6 +561,7 @@ export default function App() {
           radarHost={radar?.host ?? ""}
           radarFrame={frame}
           radarVisible={radarVisible}
+          radarLive={radarLive}
           radarOpacity={radarOpacity}
           trafficConfigured={traffic.status?.configured ?? false}
           trafficVisible={traffic.visible}
@@ -596,6 +607,7 @@ export default function App() {
             <span className="weather-icon">
               <WeatherIcon
                 code={currentWeather?.code}
+                raining={rainState(currentWeather) === "rain"}
                 isDay={currentWeather?.is_day}
                 size={28}
               />
@@ -610,7 +622,7 @@ export default function App() {
               </strong>
               <small>
                 {currentWeather
-                  ? `${currentWeather.condition} · ${formatTime(currentWeather.at)}`
+                  ? `${currentWeather.condition} · consultado ${formatTime(weatherCheckedAt ?? currentWeather.at)}`
                   : "Condições atuais"}
               </small>
             </div>
@@ -869,6 +881,7 @@ export default function App() {
                   </small>
                   <WeatherIcon
                     code={sample.weather?.code}
+                    raining={rainState(sample.weather) === "rain"}
                     isDay={sample.weather?.is_day}
                   />
                   <strong>
@@ -896,7 +909,7 @@ export default function App() {
                 {routeWeather.error
                   ? "Atualização parcial"
                   : routeWeather.updatedAt
-                    ? `Consulta ${formatTime(routeWeather.updatedAt)}`
+                    ? `Consultado ${formatTime(routeWeather.updatedAt)}`
                     : "Consultando"}
               </span>
               <button
@@ -930,21 +943,24 @@ export default function App() {
             <div className={`ahead-weather ${ahead ? "has-rain" : ""}`}>
               <WeatherIcon
                 code={ahead?.weather?.code ?? currentWeather?.code}
+                raining={rainState(ahead?.weather ?? currentWeather) === "rain"}
                 size={24}
               />
               <div>
                 <strong>
-                  {ahead
-                    ? ahead.weather?.condition === "Nevoeiro"
-                      ? "Visibilidade reduzida à frente"
-                      : "Chuva no caminho"
-                    : journey.partial
-                      ? "Clima parcialmente disponível"
-                      : "Clima acompanhando seu trajeto"}
+                  {aheadHazard === "low_visibility"
+                    ? "Visibilidade reduzida à frente"
+                    : aheadHazard === "storm"
+                      ? "Trovoadas no caminho"
+                      : aheadHazard === "rain"
+                        ? "Chuva no caminho"
+                        : weatherUnknown
+                          ? "Clima parcialmente disponível"
+                          : "Clima acompanhando seu trajeto"}
                 </strong>
                 <span>
                   {ahead
-                    ? `${formatDistance(Math.max(0, ahead.distance_m - progressM))} à frente · ${ahead.weather?.precipitation_mm.toLocaleString("pt-BR")} mm no intervalo`
+                    ? `${formatDistance(Math.max(0, ahead.distance_m - progressM))} à frente${ahead.weather?.raining ? ` · ${ahead.weather.precipitation_mm.toLocaleString("pt-BR")} mm no intervalo` : ""}`
                     : "Radar no mapa · condições atuais do modelo"}
                 </span>
               </div>

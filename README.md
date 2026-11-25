@@ -261,6 +261,40 @@ amostra), `traffic` (status e segmentos TomTom), `partial` e `generated_at`. Con
 precipitação por intervalo, visibilidade e timestamps. Se o provedor de clima
 falhar, a rota permanece disponível e `weather: null` marca o trecho desconhecido.
 
+### Contrato de chuva
+
+Vale para `GET /api/weather`, `POST /api/route-weather` e
+`POST /api/weather/route`. Quem consome clima deve usar estes campos e não
+reinterpretar o código WMO.
+
+| Campo | Significado |
+| --- | --- |
+| `raining` | `true` somente com chuva ativa: `precipitation_mm >= 0.1` no intervalo e código que não seja de neve. É o campo que decide se há chuva. |
+| `precipitation_mm` | Precipitação acumulada nos `interval_s` segundos anteriores a `at`. |
+| `code` | Código WMO bruto do provedor. Sozinho, nunca indica chuva: `61` com `0 mm` tem `raining: false`. |
+| `condition` | Texto coerente com `raining`: código de chuva sem precipitação vira "Nublado"; precipitação com código seco vira "Chuva". "Trovoadas" e "Neve" seguem o código. |
+| `at` | Horário do dado no provedor. |
+
+Dados ausentes:
+
+- Ponto sem dados vem como `"weather": null` com `error`, e `partial: true` na
+  resposta. Isso significa **desconhecido**: não é chuva nem tempo seco.
+- Resposta do provedor sem precipitação, código, temperatura ou unidades
+  esperadas é descartada inteira e vira `weather: null`. Nenhum campo é
+  preenchido com zero.
+- Dado com `at` há mais de 30 minutos também é tratado como desconhecido pelo
+  frontend (`rainState` em `frontend/src/lib/rain.ts`).
+
+No frontend, `frontend/src/lib/rain.ts` é o único lugar que decide o que é
+chuva: `rainState` devolve `rain`, `dry` ou `unknown`, e `hazard` separa
+`storm`, `rain` e `low_visibility` para os avisos. "Sem chuva nos pontos
+consultados" só aparece quando todos os pontos são conhecidos.
+
+Radar (`GET /api/radar`): os quadros de `radar.past` são histórico, do mais
+antigo ao mais recente. As gotas animadas só aparecem para o último quadro e
+enquanto ele tiver até 30 minutos; quadros anteriores mostram apenas a mancha,
+com o horário. Eco abaixo de 15 dBZ (tons bege da escala) não gera gotas.
+
 Outros endpoints:
 
 | Endpoint | Finalidade |
@@ -304,8 +338,8 @@ A animação de gotas usa **somente os pixels do quadro RainViewer selecionado**
 Cada gota é recortada pela mancha de radar na posição geográfica que ocupa na
 câmera atual: mover, girar, inclinar e aproximar o mapa mantém o alinhamento.
 Ela não usa o GPS nem as condições Open-Meteo para ativar chuva na tela inteira.
-Sem pixels de precipitação, sem dados carregados ou com o radar oculto, não há
-gotas. A densidade, o tamanho e a transparência variam de forma sutil conforme a
+Sem pixels de precipitação, sem dados carregados, com o radar oculto ou com um
+quadro histórico ou atrasado, não há gotas. A densidade, o tamanho e a transparência variam de forma sutil conforme a
 escala Universal Blue do radar; isso é uma representação visual, não conversão
 para mm/h. A preferência por movimento reduzido desativa a animação.
 

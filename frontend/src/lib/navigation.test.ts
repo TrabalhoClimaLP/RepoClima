@@ -79,11 +79,12 @@ describe("GPS progress on actual geometry", () => {
       code: 61,
       condition: "Chuva",
       precipitation_mm: 1,
+      raining: true,
       interval_s: 900,
       visibility_m: null,
       visibility_at: null,
       is_day: true,
-      at: "",
+      at: new Date().toISOString(),
       source: "test",
     };
     const journey = {

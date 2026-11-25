@@ -76,6 +76,7 @@ type WeatherData struct {
 	Code            int        `json:"code"`
 	Condition       string     `json:"condition"`
 	PrecipitationMM float64    `json:"precipitation_mm"`
+	Raining         bool       `json:"raining"`
 	IntervalS       int        `json:"interval_s"`
 	VisibilityM     *float64   `json:"visibility_m"`
 	VisibilityAt    *time.Time `json:"visibility_at"`
@@ -472,8 +473,26 @@ func (a *API) nearestRoad(ctx context.Context, position Coordinate) (RoadAccess,
 	return RoadAccess{Requested: position, RoadPosition: point, DistanceM: distance(position, point), Name: body.Waypoints[0].Name}, nil
 }
 
-func condition(code int) string {
+// Contrato de chuva (issue #25): chuva ativa exige precipitação medida no
+// intervalo do provedor. O código WMO sozinho nunca indica chuva, e neve não
+// conta como chuva. 0,1 mm é a resolução da Open-Meteo.
+const rainThresholdMM = 0.1
+
+func snowCode(code int) bool { return code >= 71 && code <= 77 || code == 85 || code == 86 }
+func isRaining(code int, precipitationMM float64) bool {
+	return precipitationMM >= rainThresholdMM && !snowCode(code)
+}
+
+// O texto acompanha o campo raining: um código de chuva sem precipitação no
+// intervalo aparece como "Nublado", e precipitação com código seco, como "Chuva".
+func condition(code int, raining bool) string {
 	switch {
+	case code >= 95:
+		return "Trovoadas"
+	case snowCode(code):
+		return "Neve"
+	case raining:
+		return "Chuva"
 	case code == 0:
 		return "Céu limpo"
 	case code <= 2:
@@ -482,12 +501,8 @@ func condition(code int) string {
 		return "Nublado"
 	case code == 45 || code == 48:
 		return "Nevoeiro"
-	case code >= 95:
-		return "Trovoadas"
-	case code >= 71 && code <= 77 || code == 85 || code == 86:
-		return "Neve"
 	case code >= 51 && code <= 67 || code >= 80 && code <= 82:
-		return "Chuva"
+		return "Nublado"
 	default:
 		return "Condição variável"
 	}

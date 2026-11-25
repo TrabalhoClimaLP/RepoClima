@@ -71,3 +71,43 @@ func TestRouteWeatherRefreshUsesBatchesAndUpdatesExpiredCache(t *testing.T) {
 		}
 	}
 }
+
+func TestRainRequiresMeasuredPrecipitation(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		code      int
+		mm        float64
+		raining   bool
+		condition string
+	}{
+		{"código de chuva sem precipitação", 61, 0, false, "Nublado"},
+		{"pancada prevista sem precipitação", 80, 0, false, "Nublado"},
+		{"chuva medida", 61, 1.2, true, "Chuva"},
+		{"limiar da resolução", 51, 0.1, true, "Chuva"},
+		{"precipitação com código nublado", 3, 0.4, true, "Chuva"},
+		{"céu limpo", 0, 0, false, "Céu limpo"},
+		{"trovoada seca", 95, 0, false, "Trovoadas"},
+		{"trovoada com chuva", 95, 3, true, "Trovoadas"},
+		{"neve não é chuva", 73, 0.5, false, "Neve"},
+		{"nevoeiro", 45, 0, false, "Nevoeiro"},
+	} {
+		var body weatherResponse
+		raw := fmt.Sprintf(`{"current":{"time":1794394800,"interval":900,"temperature_2m":20,"weather_code":%d,"precipitation":%g,"is_day":1},"current_units":{"temperature_2m":"°C","precipitation":"mm"}}`, tc.code, tc.mm)
+		if err := json.Unmarshal([]byte(raw), &body); err != nil {
+			t.Fatal(err)
+		}
+		data, err := decodeWeather(body)
+		if err != nil {
+			t.Fatal(tc.name, err)
+		}
+		if data.Raining != tc.raining || data.Condition != tc.condition {
+			t.Errorf("%s: raining=%v condition=%q", tc.name, data.Raining, data.Condition)
+		}
+	}
+	// Precipitação ausente é dado desconhecido, nunca "sem chuva".
+	var missing weatherResponse
+	_ = json.Unmarshal([]byte(`{"current":{"time":1794394800,"interval":900,"temperature_2m":20,"weather_code":0,"is_day":1},"current_units":{"temperature_2m":"°C","precipitation":"mm"}}`), &missing)
+	if _, err := decodeWeather(missing); err == nil {
+		t.Fatal("missing precipitation was decoded as dry weather")
+	}
+}
