@@ -128,6 +128,7 @@ type placeCacheEntry struct {
 type API struct {
 	suggestions                                 *placeSuggestions
 	traffic                                     *TrafficClient
+	appointments                                *AppointmentStore
 	http                                        *http.Client
 	osrmURL, weatherURL, geocodingURL, radarURL string
 	workers                                     int
@@ -157,6 +158,14 @@ func newAPI() *API {
 		weatherTimeout: 8 * time.Second,
 	}
 	a.traffic = newTrafficClient(a)
+
+	store, err := newAppointmentStore(env("APPOINTMENTS_FILE", filepath.Join("data", "appointments.json")))
+
+	if err != nil {
+		log.Fatalf("erro ao iniciar armazenamento de compromissos: %v", err)
+	}
+	a.appointments = store
+
 	return a
 }
 func env(key, fallback string) string {
@@ -200,6 +209,9 @@ func (a *API) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/traffic/status", a.trafficStatus)
 	mux.HandleFunc("POST /api/traffic/route", a.trafficRoute)
 	mux.HandleFunc("GET /api/traffic/tiles/{z}/{x}/{tile}", a.trafficTile)
+	mux.HandleFunc("POST /api/appointments", a.createAppointment)
+	mux.HandleFunc("GET /api/appointments", a.listAppointments)
+	mux.HandleFunc("GET /api/notifications", a.listNotifications)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found", "Endpoint não encontrado.") })
 	files := http.FileServer(http.Dir(webDir))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

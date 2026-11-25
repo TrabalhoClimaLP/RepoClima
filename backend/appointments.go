@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -260,4 +262,59 @@ func (s *AppointmentStore) listNotifications() []Notification {
 	out := make([]Notification, len(s.notifications))
 	copy(out, s.notifications)
 	return out
+}
+
+type CreateAppointmentRequest struct {
+	Title       string      `json:"title"`
+	Origin      *Coordinate `json:"origin"`
+	Destination *Coordinate `json:"destination"`
+	EventTime   time.Time   `json:"event_time"`
+	IsOutdoor   bool        `json:"is_outdoor"`
+}
+
+func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
+	var req CreateAppointmentRequest
+	if !decode(w, r, &req) {
+		return
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if n := len([]rune(title)); n < 2 || n > 120 {
+		fail(w, 400, "invalid_title", "Informe um título entre 2 e 120 caracteres.")
+		return
+	}
+	if req.Origin == nil || !req.Origin.valid() || req.Destination == nil || !req.Destination.valid() {
+		fail(w, 400, "invalid_coordinates", "Informe origin e destination válidos.")
+		return
+	}
+	if req.EventTime.IsZero() || !req.EventTime.After(time.Now()) {
+		fail(w, 400, "invalid_event_time", "O horário do compromisso deve estar no futuro.")
+		return
+	}
+
+	created, err := a.appointments.addAppointment(Appointment{
+		Title:       title,
+		Origin:      *req.Origin,
+		Destination: *req.Destination,
+		EventTime:   req.EventTime.UTC(),
+		IsOutdoor:   req.IsOutdoor,
+	})
+	if err != nil {
+		fail(w, 500, "storage_unavailable", "Não foi possível salvar o compromisso.")
+		return
+	}
+
+	respond(w, 201, created)
+}
+
+func (a *API) listAppointments(w http.ResponseWriter, r *http.Request) {
+	respond(w, 200, map[string]any{
+		"appointments": a.appointments.listAppointments(),
+	})
+}
+
+func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
+	respond(w, 200, map[string]any{
+		"notifications": a.appointments.listNotifications(),
+	})
 }
