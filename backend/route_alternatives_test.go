@@ -20,8 +20,8 @@ func weatherPointJSON(at int64, code int, mm float64, intervalS int) string {
 }
 
 func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T) {
-	fixedNow := time.Date(2026, 11, 25, 14, 30, 0, 0, time.UTC)
-	recentAt := fixedNow.Add(-5 * time.Minute).Unix()
+	now := time.Now().UTC().Truncate(time.Minute)
+	recentAt := now.Add(-5 * time.Minute).Unix()
 
 	var sawAlternatives atomic.Bool
 	var weatherPointsQueried atomic.Int32
@@ -65,8 +65,9 @@ func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T)
 	a := newAPI()
 	a.osrmURL = provider.URL
 	a.weatherURL = provider.URL
+	a.metURL = "off"
 	a.http = provider.Client()
-	a.now = func() time.Time { return fixedNow }
+	a.now = func() time.Time { return now }
 
 	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
 		`{"origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.80,"lon":-47.90},"avoid_rain":true}`)
@@ -95,8 +96,8 @@ func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T)
 }
 
 func TestAvoidRainPicksLeastWetWhenAllAlternativesHaveRain(t *testing.T) {
-	fixedNow := time.Date(2026, 11, 25, 14, 30, 0, 0, time.UTC)
-	recentAt := fixedNow.Add(-5 * time.Minute).Unix()
+	now := time.Now().UTC().Truncate(time.Minute)
+	recentAt := now.Add(-5 * time.Minute).Unix()
 
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -130,8 +131,9 @@ func TestAvoidRainPicksLeastWetWhenAllAlternativesHaveRain(t *testing.T) {
 	a := newAPI()
 	a.osrmURL = provider.URL
 	a.weatherURL = provider.URL
+	a.metURL = "off"
 	a.http = provider.Client()
-	a.now = func() time.Time { return fixedNow }
+	a.now = func() time.Time { return now }
 
 	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
 		`{"origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.80,"lon":-47.90},"avoid_rain":true}`)
@@ -144,6 +146,149 @@ func TestAvoidRainPicksLeastWetWhenAllAlternativesHaveRain(t *testing.T) {
 	}
 	if data.Route.DurationS != 380 || data.RouteSelection == nil || data.RouteSelection.SelectedIndex != 1 || !data.RouteSelection.AvoidedRain {
 		t.Fatalf("expected least wet route (380s), got duration=%.0f selection=%+v", data.Route.DurationS, data.RouteSelection)
+	}
+}
+
+func TestAvoidRainFollowsTwoSourceConsensus(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	recentAt := now.Add(-5 * time.Minute).Unix()
+	hour := now.Truncate(time.Hour)
+
+	osrm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/nearest/") {
+			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"Via"}]}`)
+			return
+		}
+		// Rota 0 (400s): passa por lat -15.77; Rota 1 (520s): passa por lat -15.83.
+		fmt.Fprint(w, `{"code":"Ok","routes":[
+			{"distance":2000,"duration":400,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.77],[-47.90,-15.80]]},"legs":[]},
+			{"distance":2400,"duration":520,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.83],[-47.90,-15.80]]},"legs":[]}
+		]}`)
+	}))
+	defer osrm.Close()
+
+	// Open-Meteo indica chuva apenas no trecho norte (lat > -15.785).
+	openMeteo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lats := strings.Split(r.URL.Query().Get("latitude"), ",")
+		out := make([]string, len(lats))
+		for i, rawLat := range lats {
+			lat, _ := strconv.ParseFloat(rawLat, 64)
+			if lat > -15.785 {
+				out[i] = weatherPointJSON(recentAt, 61, 1.5, 900)
+			} else {
+				out[i] = weatherPointJSON(recentAt, 3, 0, 900)
+			}
+		}
+		if len(out) == 1 {
+			fmt.Fprint(w, out[0])
+			return
+		}
+		fmt.Fprint(w, "["+strings.Join(out, ",")+"]")
+	}))
+	defer openMeteo.Close()
+
+	for _, tc := range []struct {
+		name          string
+		metConfirms   bool
+		wantDuration  float64
+		wantIndex     int
+		wantAvoided   bool
+		wantConsensus string
+	}{
+		{"divergência não desvia da rota mais rápida", false, 400, 0, false, consensusSplit},
+		{"consenso de chuva desvia para alternativa seca", true, 520, 1, true, consensusAgree},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			met := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				lat, _ := strconv.ParseFloat(r.URL.Query().Get("lat"), 64)
+				if tc.metConfirms && lat > -15.785 {
+					fmt.Fprint(w, metJSON("rain", 2.0, hour))
+					return
+				}
+				fmt.Fprint(w, metJSON("cloudy_day", 0, hour))
+			}))
+			defer met.Close()
+
+			a := newAPI()
+			a.osrmURL = osrm.URL
+			a.weatherURL = openMeteo.URL
+			a.metURL = met.URL
+			a.now = func() time.Time { return now }
+
+			resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
+				`{"origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.80,"lon":-47.90},"avoid_rain":true}`)
+			if resp.Code != 200 {
+				t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+			}
+			var data RouteResponse
+			if err := json.Unmarshal(resp.Body.Bytes(), &data); err != nil {
+				t.Fatal(err)
+			}
+			if data.Route.DurationS != tc.wantDuration || data.RouteSelection == nil ||
+				data.RouteSelection.SelectedIndex != tc.wantIndex ||
+				data.RouteSelection.AvoidedRain != tc.wantAvoided ||
+				data.RouteSelection.RainPoints != 0 {
+				t.Fatalf("unexpected selection: duration=%.0f selection=%+v", data.Route.DurationS, data.RouteSelection)
+			}
+			mid := data.Weather[1].Weather
+			if mid == nil || mid.RainConsensus != tc.wantConsensus {
+				t.Fatalf("expected midpoint consensus %q, got %+v", tc.wantConsensus, mid)
+			}
+		})
+	}
+}
+
+func TestAvoidRainFallsBackToSecondSourceWhenPrimaryFails(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	hour := now.Truncate(time.Hour)
+
+	osrm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/nearest/") {
+			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"Via"}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"code":"Ok","routes":[
+			{"distance":2000,"duration":400,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.77],[-47.90,-15.80]]},"legs":[]},
+			{"distance":2400,"duration":520,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.83],[-47.90,-15.80]]},"legs":[]}
+		]}`)
+	}))
+	defer osrm.Close()
+
+	primaryDown := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer primaryDown.Close()
+
+	met := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lat, _ := strconv.ParseFloat(r.URL.Query().Get("lat"), 64)
+		if lat > -15.785 {
+			fmt.Fprint(w, metJSON("rain", 2.0, hour))
+			return
+		}
+		fmt.Fprint(w, metJSON("cloudy_day", 0, hour))
+	}))
+	defer met.Close()
+
+	a := newAPI()
+	a.osrmURL = osrm.URL
+	a.weatherURL = primaryDown.URL
+	a.metURL = met.URL
+	a.now = func() time.Time { return now }
+
+	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
+		`{"origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.80,"lon":-47.90},"avoid_rain":true}`)
+	if resp.Code != 200 {
+		t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+	}
+	var data RouteResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Route.DurationS != 520 || data.RouteSelection == nil || !data.RouteSelection.AvoidedRain || data.RouteSelection.SelectedIndex != 1 || data.RouteSelection.UnknownPoints != 0 {
+		t.Fatalf("expected dry fallback route via MET Norway, got duration=%.0f selection=%+v", data.Route.DurationS, data.RouteSelection)
+	}
+	if data.Weather[1].Weather == nil || data.Weather[1].Weather.Source != metSource || data.Weather[1].Weather.RainConsensus != consensusOne {
+		t.Fatalf("expected single-source MET Norway weather, got %+v", data.Weather[1].Weather)
 	}
 }
 
@@ -175,6 +320,13 @@ func TestRouteRankingTreatsMissingAndStaleWeatherAsUnknown(t *testing.T) {
 			{Weather: &WeatherData{Raining: true, PrecipitationMM: 3, IntervalS: 900, At: stale}},
 		}, now),
 	}
+	hourlyFallbackRain := evaluatedRoute{
+		index: 4,
+		route: Route{DurationS: 340},
+		score: scoreRouteWeather([]WeatherSample{
+			{Weather: &WeatherData{Raining: true, PrecipitationMM: 2, IntervalS: 3600, At: stale}},
+		}, now),
+	}
 	activeRain := evaluatedRoute{
 		index: 3,
 		route: Route{DurationS: 300},
@@ -190,7 +342,10 @@ func TestRouteRankingTreatsMissingAndStaleWeatherAsUnknown(t *testing.T) {
 		t.Fatal("partial-dry route should beat confirmed rainy route")
 	}
 	if staleRain.score.UnknownPoints != 1 || staleRain.score.RainPoints != 0 {
-		t.Fatalf("stale sample should be classified as unknown, got %+v", staleRain.score)
+		t.Fatalf("stale 15m sample should be classified as unknown, got %+v", staleRain.score)
+	}
+	if hourlyFallbackRain.score.RainPoints != 1 || hourlyFallbackRain.score.UnknownPoints != 0 {
+		t.Fatalf("active 1h MET Norway fallback should remain valid within its hour, got %+v", hourlyFallbackRain.score)
 	}
 	if !betterRouteCandidate(activeRain, staleRain) {
 		t.Fatal("should not blindly pick a route with zero valid weather data over a known one")
@@ -217,6 +372,7 @@ func TestDefaultRouteRequestDoesNotEnableAlternatives(t *testing.T) {
 	a := newAPI()
 	a.osrmURL = provider.URL
 	a.weatherURL = provider.URL
+	a.metURL = "off"
 	a.http = provider.Client()
 
 	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",

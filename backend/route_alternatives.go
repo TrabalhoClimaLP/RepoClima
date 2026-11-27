@@ -9,7 +9,6 @@ import (
 
 const (
 	maxAlternativeRoutes = 3
-	maxWeatherDataAge    = 30 * time.Minute
 	rainRateEpsilon      = 1e-6
 )
 
@@ -112,7 +111,11 @@ func weatherSampleState(sample WeatherSample, now time.Time) string {
 	if sample.Weather == nil {
 		return "unknown"
 	}
-	if !now.IsZero() && (sample.Weather.At.IsZero() || now.Sub(sample.Weather.At) > maxWeatherDataAge) {
+	maxAge := maxWeatherAge
+	if interval := time.Duration(sample.Weather.IntervalS) * time.Second; interval > maxAge {
+		maxAge = interval
+	}
+	if !now.IsZero() && (sample.Weather.At.IsZero() || now.Sub(sample.Weather.At) > maxAge) {
 		return "unknown"
 	}
 	if sample.Weather.Raining {
