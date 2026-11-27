@@ -69,6 +69,7 @@ import { hazard, radarFrameIsLive, rainState } from "./lib/rain";
 import { useTraffic } from "./lib/useTraffic";
 import { trafficAhead, trafficSummary } from "./lib/traffic";
 import { TrafficPanel } from "./components/TrafficPanel";
+import { MapLegend } from "./components/MapLegend";
 
 function toGPS(value: GeolocationPosition): GPSPosition {
   return {
@@ -105,6 +106,7 @@ export default function App() {
   const [recent, setRecent] = useState(initialState.recent);
   const [aboutOpen, setAboutOpen] = useState(false);
   const [radarOpen, setRadarOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
   const [radar, setRadar] = useState<Radar | null>(null);
   const [radarIndex, setRadarIndex] = useState(-1);
   const [radarVisible, setRadarVisible] = useState(
@@ -167,6 +169,11 @@ export default function App() {
     screen,
   ]);
   useEffect(() => setSheetCollapsed(false), [screen, destination]);
+  useEffect(() => {
+    if (driving || picking || searchOpen || menuOpen || radarOpen || trafficOpen) {
+      setLegendOpen(false);
+    }
+  }, [driving, picking, searchOpen, menuOpen, radarOpen, trafficOpen]);
   useEffect(() => {
     setSearchLocating(searchOpen);
     if (!searchOpen) return;
@@ -792,19 +799,28 @@ export default function App() {
             </button>
           )}
         </div>
-        <div className="radar-map-caption">
-          <span className={radarError ? "status-dot muted" : "status-dot"} />
-          <button onClick={() => setRadarOpen(true)}>
-            {radarError
-              ? "Radar indisponível"
-              : !radarVisible
-                ? "Radar oculto"
-                : frame
-                  ? `Radar · ${formatTime(frame.time * 1000)}`
-                  : "Conectando radar"}
-          </button>
-        </div>
-        {!driving && (
+        {!picking && (
+          <MapLegend
+            open={legendOpen}
+            onToggleOpen={() => setLegendOpen((open) => !open)}
+            radarFrame={frame}
+            radarVisible={radarVisible}
+            radarLive={radarLive}
+            radarError={radarError}
+            onToggleRadar={(visible) => {
+              radarBeforeDriving.current = visible;
+              setRadarVisible(visible);
+            }}
+            onOpenRadar={() => setRadarOpen(true)}
+            trafficConfigured={traffic.status?.configured ?? false}
+            trafficVisible={traffic.visible}
+            trafficError={traffic.error}
+            onToggleTraffic={traffic.setVisible}
+            onOpenTraffic={() => setTrafficOpen(true)}
+            hasRoute={!!journey}
+          />
+        )}
+        {!driving && !legendOpen && (
           <div className="location-caption">
             <LocateFixed size={12} />
             {position
