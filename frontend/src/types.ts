@@ -20,6 +20,9 @@ export interface WeatherData {
   is_day: boolean;
   at: string;
   source: string;
+  // Fontes que opinaram sobre a chuva e o resultado do consenso do backend.
+  rain_sources?: string[];
+  rain_consensus?: "agree" | "disagree" | "single";
 }
 export interface WeatherSample {
   position: Coordinate;

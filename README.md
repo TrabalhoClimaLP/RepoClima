@@ -101,8 +101,13 @@ necessária para os dados de trânsito, independentemente do renderizador.
 
 ## Usar
 
-1. Toque em **Para onde vamos?**, digite um endereço/lugar e envie pela lupa.
-   A busca é explícita, sem requisições por tecla.
+1. Toque em **Para onde vamos?** e digite um endereço/lugar. Com pelo menos três
+   caracteres, as sugestões aparecem após 400 ms sem digitar. A lupa busca na
+   hora; consultas anteriores são canceladas. No teclado, use as setas e Enter.
+   Ao abrir a busca, o app solicita a localização automaticamente e ordena as
+   sugestões retornadas por proximidade, sem exigir toque na bússola. Se o GPS
+   estiver indisponível ou negado, a busca usa o centro visível do mapa e informa
+   essa referência. O cálculo do trajeto solicita uma posição precisa à parte.
 2. Escolha um resultado. O app solicita o GPS para calcular a rota e o clima.
    Também é possível escolher o destino tocando no mapa.
 3. Confira o caminho, as condições nos pontos consultados e toque em
@@ -117,6 +122,19 @@ necessária para os dados de trânsito, independentemente do renderizador.
    transparência e ocultar/exibir a chuva. **Salvos** e **Recentes** ficam somente
    no navegador deste dispositivo.
 7. **Encerrar** desliga o acompanhamento do GPS e volta ao resumo do trajeto.
+
+O botão **Abrir menu** reúne busca, salvos, recentes, radar, trânsito e informações.
+O puxador dos painéis inicial e de destino permite recolher/expandir por toque,
+teclado ou arrasto vertical. Mesmo recolhido, o painel mantém a busca ou o botão
+**Iniciar trajeto** acessível. O mapa permite girar e inclinar com gestos;
+interagir manualmente suspende o acompanhamento, retomado em **Minha localização**.
+
+Histórico, lugares salvos, filtros de radar/trânsito e câmera do mapa ficam em
+`localStorage`, na chave versionada **`paondi_state_v1`**, com validação de dados.
+As listas antigas `repoclima:saved` e `repoclima:recent` são migradas na primeira
+gravação. O menu permite **Limpar histórico** e **Restaurar filtros**; os salvos
+possuem remoção própria. A câmera restaurada não é usada como posição GPS.
+Bloquear o armazenamento não impede o uso da sessão atual.
 
 Brasília é apenas a região inicial do mapa. Ela nunca é usada como se fosse
 sua localização: a origem do trajeto sempre vem do GPS. A interface não contém
@@ -188,6 +206,7 @@ continue autorizado. A PWA não promete rastreamento em segundo plano.
 │   ├── traffic.go               # TomTom, cache e proxy de tiles
 │   ├── traffic_test.go          # Cobertura, cancelamento, cache e credenciais
 │   ├── route_weather.go         # Densidade por distância e Open-Meteo em lote
+│   ├── weather_consensus.go     # Segunda fonte (MET Norway) e regra de consenso
 │   ├── route_weather_test.go
 │   └── env.go                   # Leitura da configuração local
 └── frontend/
@@ -274,6 +293,35 @@ reinterpretar o código WMO.
 | `code` | Código WMO bruto do provedor. Sozinho, nunca indica chuva: `61` com `0 mm` tem `raining: false`. |
 | `condition` | Texto coerente com `raining`: código de chuva sem precipitação vira "Nublado"; precipitação com código seco vira "Chuva". "Trovoadas" e "Neve" seguem o código. |
 | `at` | Horário do dado no provedor. |
+| `rain_sources` | Fontes que opinaram sobre a chuva: `"Open-Meteo"`, `"MET Norway"` ou as duas. |
+| `rain_consensus` | `agree` (as duas concordam), `disagree` (divergem) ou `single` (só uma respondeu). |
+
+#### Consenso entre duas fontes
+
+O backend consulta Open-Meteo e MET Norway em paralelo para cada lote de pontos
+e guarda o resultado consolidado em cache. A regra é determinística:
+
+| Situação | `raining` | `rain_consensus` |
+| --- | --- | --- |
+| As duas indicam chuva | `true` | `agree` |
+| As duas indicam tempo seco | `false` | `agree` |
+| Só uma indica chuva | `false` | `disagree` |
+| Só uma fonte respondeu | o que ela indica | `single` |
+| Nenhuma respondeu | `weather: null` | — |
+
+- Cada fonte vota com a própria medida: a Open-Meteo, com a precipitação dos
+  últimos 15 minutos; o MET Norway, com a prevista para a hora em curso. O
+  limiar é 0,1 mm nas duas.
+- `precipitation_mm`, `code`, temperatura e visibilidade vêm da Open-Meteo
+  quando ela responde. Em `disagree`, `precipitation_mm` pode ser maior que
+  zero com `raining: false`.
+- Se só o MET Norway responder, `source` é `"MET Norway"`, `interval_s` é
+  `3600`, `code` é um código WMO aproximado a partir do símbolo do MET e
+  `visibility_m` é `null`.
+- Dado da Open-Meteo com mais de 30 minutos não participa do consenso.
+- A previsão do MET Norway fica em cache por 3 horas por célula de 0,01°
+  (cerca de 1 km), como exigem os [termos de uso](https://api.met.no/doc/TermsOfService).
+  `MET_URL=off` desliga a segunda fonte.
 
 Dados ausentes:
 
@@ -282,8 +330,8 @@ Dados ausentes:
 - Resposta do provedor sem precipitação, código, temperatura ou unidades
   esperadas é descartada inteira e vira `weather: null`. Nenhum campo é
   preenchido com zero.
-- Dado com `at` há mais de 30 minutos também é tratado como desconhecido pelo
-  frontend (`rainState` em `frontend/src/lib/rain.ts`).
+- Dado com `at` há mais de 30 minutos é descartado pelo backend antes do
+  consenso e também é tratado como desconhecido pelo frontend (`rainState` em `frontend/src/lib/rain.ts`).
 
 No frontend, `frontend/src/lib/rain.ts` é o único lugar que decide o que é
 chuva: `rainState` devolve `rain`, `dry` ou `unknown`, e `hazard` separa
@@ -301,6 +349,7 @@ Outros endpoints:
 | --- | --- |
 | `GET /api/health` | Saúde do servidor |
 | `GET /api/places?q=...&lat=...&lon=...` | Busca explícita Nominatim |
+| `GET /api/places/suggest?q=...&lat=...&lon=...` | Categorias próximas e autocomplete TomTom; `mode=search` faz busca explícita |
 | `GET /api/weather?lat=...&lon=...` | Clima atual na região visível do mapa |
 | `POST /api/weather/route` | Atualiza até 100 pontos por lote, preservando posição e distância |
 | `GET /api/radar` | Manifesto RainViewer com cache no backend |
@@ -321,8 +370,26 @@ geral 504. Requisições são limitadas em tamanho e herdam cancelamento.
   entre usuários. Cada lote tem limite de oito segundos e cache de um minuto.
 - A requisição completa tem prazo de 35 segundos. Clientes HTTP têm timeout,
   tamanho máximo de resposta e identificação `User-Agent`.
-- Nominatim é serializado a no máximo uma requisição por segundo, com cache de
-  dez minutos e buscas somente ao enviar o formulário.
+- O endpoint Nominatim existente continua disponível para buscas explícitas de
+  endereços e a integração de POIs do grupo, com no máximo uma requisição por
+  segundo e cache de dez minutos. Sua
+  [política pública](https://operations.osmfoundation.org/policies/nominatim/)
+  não permite autocomplete; nenhuma consulta automática usa esse provedor.
+- O autocomplete usa [TomTom Search](https://docs.tomtom.com/search-api/documentation/search-service/nearby-search),
+  via proxy Go, com cache de dez minutos, limite de uma consulta por segundo e
+  espera cancelável. `mercado`, `supermercado` e seus prefixos buscam a categoria
+  **supermercados/hipermercados** num raio de 5 km; `mercearia` usa a categoria
+  correspondente. Assim Pão de Açúcar, Big Box, Oba e outras redes podem aparecer
+  sem conter a palavra digitada no nome. O backend confere categoria e distância,
+  descarta rótulos de blocos indevidamente classificados e ordena por proximidade.
+- Nomes e endereços específicos usam a busca preditiva num raio de 15 km. A lupa
+  usa `mode=search`: mantém a categoria local para termos genéricos e permite
+  procurar destinos mais distantes quando o texto é um nome/endereço específico.
+  As distâncias nas sugestões são em linha reta; o trajeto é calculado após selecionar.
+- A Search API usa `TOMTOM_API_KEY` exclusivamente no backend. A chave precisa
+  permitir **Search API**, além de Traffic API quando o trânsito estiver ativo.
+  `TOMTOM_SEARCH_URL` configura a base desse serviço. Sem chave ou com falha de
+  busca, o app informa a indisponibilidade e mantém a escolha do destino no mapa.
 - RainViewer tem cache de manifesto de três minutos; os tiles são carregados
   diretamente pelo mapa, para a área visível. Não há pré-carregamento de animações.
 
@@ -404,6 +471,11 @@ Se você já tiver Chromium instalado, use
 Os testes de navegador substituem provedores e GPS por fixtures exclusivamente
 no ambiente de testes. O aplicativo em execução consulta serviços reais.
 
+O QA nativo em **Safari no iOS Simulator** tem instruções em
+[frontend/tests/ios/README.md](frontend/tests/ios/README.md). Ele cobre teclado,
+painel recolhível, gesto no mapa, retomada da localização e menu em um dispositivo
+simulado pelo Xcode, além da emulação mobile dos testes Playwright.
+
 ## Configuração do backend
 
 O backend lê `backend/.env.local` quando executado de `backend/`. Variáveis
@@ -418,8 +490,9 @@ branch privada; outros arquivos de ambiente permanecem ignorados pelo Git.
 | `OSRM_URL` | `https://router.project-osrm.org` |
 | `WEATHER_URL` | `https://api.open-meteo.com` |
 | `GEOCODING_URL` | `https://nominatim.openstreetmap.org` |
+| `TOMTOM_SEARCH_URL` | `https://api.tomtom.com` |
 | `RADAR_URL` | `https://api.rainviewer.com/public/weather-maps.json` |
-| `TOMTOM_API_KEY` | Vazio; ativa Traffic API quando configurado |
+| `TOMTOM_API_KEY` | Vazio; usada por Search API e Traffic API no backend |
 | `TOMTOM_URL` | `https://api.tomtom.com` |
 | `ALLOWED_ORIGIN` | Vazio; acesso pela mesma origem ou proxy Vite |
 
@@ -429,6 +502,7 @@ Se rodar na pasta errada, use `make backend`/`make frontend` a partir da raiz.
 
 Referências: [OSRM](https://project-osrm.org/docs/v5.24.0/api/),
 [Open-Meteo](https://open-meteo.com/en/docs),
+[MET Norway Locationforecast](https://api.met.no/weatherapi/locationforecast/2.0/documentation) (dados sob CC BY 4.0),
 [Mapbox GL JS](https://docs.mapbox.com/mapbox-gl-js/),
 [Nominatim](https://operations.osmfoundation.org/policies/nominatim/).
 

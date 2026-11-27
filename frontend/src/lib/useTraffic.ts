@@ -7,10 +7,10 @@ import type {
 } from "../types";
 import { fetchRouteTraffic, fetchTrafficStatus } from "./api";
 
-export function useTraffic(journey: Journey | null) {
+export function useTraffic(journey: Journey | null, initiallyVisible = true) {
   const [status, setStatus] = useState<TrafficStatus | null>(null);
   const [report, setReport] = useState<TrafficReport | null>(null);
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState(initiallyVisible);
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [epoch, setEpoch] = useState(() => Math.floor(Date.now() / 60_000));

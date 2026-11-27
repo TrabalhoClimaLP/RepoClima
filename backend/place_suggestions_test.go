@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func suggestionFeature(name string, lon, lat float64) string {
+	return fmt.Sprintf(`{"type":"POI","position":{"lat":%f,"lon":%f},"poi":{"name":%q,"categorySet":[{"id":7332005}]},"address":{"freeformAddress":"CLS 107, Brasília, Distrito Federal, Brasil"}}`, lat, lon, name)
+}
+func suggestionTestAPI(address string) *API {
+	a := newAPI()
+	a.suggestions.url = address
+	a.suggestions.key = "test-search-key"
+	return a
+}
+
+func TestSuggestionCategoryAliases(t *testing.T) {
+	for _, q := range []string{"mer", "merc", "mercado", "mercados", "supermercado", "super mercado", "mercados perto de mim"} {
+		if got := suggestionCategory(q); got != 7332005 {
+			t.Errorf("%q: got %d", q, got)
+		}
+	}
+	if suggestionCategory("mercearia") != 9361023 {
+		t.Fatal("grocer category not recognized")
+	}
+	for _, q := range []string{"mercado mm", "Pão de Açúcar", "Oba", "SQN 110"} {
+		if suggestionCategory(q) != 0 {
+			t.Errorf("specific name/address treated as generic category: %s", q)
+		}
+	}
+}
+
+func TestSuggestionsRestrictLocalityNormalizeAndCache(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		q := r.URL.Query()
+		if r.URL.Path != "/search/2/nearbySearch/.json" || q.Get("categorySet") != "7332005" || q.Get("q") != "" {
+			t.Errorf("generic market must search category, not literal name: %s", r.URL.Path)
+		}
+		if q.Get("lat") != "-15.7939" || q.Get("lon") != "-47.8828" || q.Get("radius") != "5000" || q.Get("limit") != "20" || q.Get("key") != "test-search-key" {
+			t.Error("missing category, region, location or credential")
+		}
+		if !strings.HasPrefix(r.UserAgent(), "RepoClima/") {
+			t.Error("missing provider identification")
+		}
+		near := suggestionFeature("Oba Hortifruti", -47.883, -15.794)
+		wrongCategory := strings.Replace(suggestionFeature("Loja de Roupas", -47.883, -15.794), "7332005", "9361", 1)
+		fmt.Fprintf(w, `{"results":[%s,%s,%s,%s,%s,%s,{"type":"POI","position":{"lat":90,"lon":400}}]}`,
+			suggestionFeature("Pão de Açúcar", -47.90, -15.80), near, near, suggestionFeature("Outro país", -66.92, 10.44), wrongCategory, suggestionFeature("Bl P", -47.883, -15.794))
+	}))
+	defer provider.Close()
+	a := suggestionTestAPI(provider.URL)
+	handler := a.handler(t.TempDir())
+	for _, query := range []string{"merc", "mercado"} {
+		r := call(t, handler, "GET", "/api/places/suggest?q="+query+"&lat=-15.7939&lon=-47.8828", "")
+		if r.Code != 200 {
+			t.Fatalf("%d: %s", r.Code, r.Body.String())
+		}
+		var places []Place
+		if err := json.Unmarshal(r.Body.Bytes(), &places); err != nil {
+			t.Fatal(err)
+		}
+		if len(places) != 2 || places[0].Name != "Oba Hortifruti" || places[1].Name != "Pão de Açúcar" {
+			t.Fatalf("literal, nonlocal, duplicate, misclassified or unordered results: %+v", places)
+		}
+		if places[0].Address != "CLS 107, Brasília, Distrito Federal, Brasil" {
+			t.Fatal(places[0].Address)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("category prefixes did not share cache: %d calls", calls.Load())
+	}
+}
+
+func TestSuggestionsConcurrentIdenticalQueriesShareProviderResult(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		fmt.Fprintf(w, `{"results":[%s]}`, suggestionFeature("Supermercado", -47.88, -15.79))
+	}))
+	defer provider.Close()
+	a := suggestionTestAPI(provider.URL)
+	handler := a.handler(t.TempDir())
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := call(t, handler, "GET", "/api/places/suggest?q=merc&lat=-15.7939&lon=-47.8828", "")
+			if r.Code != 200 {
+				t.Errorf("%d: %s", r.Code, r.Body.String())
+			}
+		}()
+	}
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("duplicate provider calls: %d", calls.Load())
+	}
+}
+
+func TestSuggestionsValidationAndUnknownData(t *testing.T) {
+	a := newAPI()
+	handler := a.handler(t.TempDir())
+	for _, path := range []string{"/api/places/suggest?q=me&lat=-15.79&lon=-47.88", "/api/places/suggest?q=merc&lat=91&lon=-47.88", "/api/places/suggest?q=merc&lat=NaN&lon=-47.88", "/api/places/suggest?q=merc", "/api/places/suggest?q=merc&lat=-15.79&lon=-47.88&mode=invalid"} {
+		if r := call(t, handler, "GET", path, ""); r.Code != 400 {
+			t.Fatalf("invalid input accepted: %s (%d)", path, r.Code)
+		}
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"results":[]}`) }))
+	defer provider.Close()
+	a.suggestions.url, a.suggestions.key = provider.URL, "test-search-key"
+	r := call(t, handler, "GET", "/api/places/suggest?q=merc&lat=-15.79&lon=-47.88", "")
+	if r.Code != 200 || strings.TrimSpace(r.Body.String()) != "[]" {
+		t.Fatalf("empty results not explicit: %d %s", r.Code, r.Body.String())
+	}
+}
+
+func TestSuggestionsFailuresAreNotCachedAndDoNotExposeCredential(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			http.Error(w, "private upstream detail test-search-key", 500)
+			return
+		}
+		fmt.Fprint(w, `{"results":[]}`)
+	}))
+	defer provider.Close()
+	a := suggestionTestAPI(provider.URL)
+	a.suggestions.interval = 0
+	handler := a.handler(t.TempDir())
+	path := "/api/places/suggest?q=merc&lat=-15.79&lon=-47.88"
+	r := call(t, handler, "GET", path, "")
+	if r.Code != 502 || strings.Contains(r.Body.String(), "private") || strings.Contains(r.Body.String(), "test-search-key") {
+		t.Fatalf("invalid failure: %d %s", r.Code, r.Body.String())
+	}
+	if r = call(t, handler, "GET", path, ""); r.Code != 200 {
+		t.Fatalf("cached failure: %d", r.Code)
+	}
+}
+
+func TestSuggestionsWaitingRequestCanCancel(t *testing.T) {
+	a := suggestionTestAPI("http://unused")
+	a.suggestions.gate <- struct{}{}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	r := httptest.NewRequest("GET", "/api/places/suggest?q=merc&lat=-15.79&lon=-47.88", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	a.handler(t.TempDir()).ServeHTTP(w, r)
+	<-a.suggestions.gate
+	if w.Code != 504 {
+		t.Fatalf("waiting request did not cancel: %d", w.Code)
+	}
+}
+
+func TestSuggestionsNamedSearchAndExplicitDestination(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/search/2/search/Pão de Açúcar.json" || r.URL.Query().Get("categorySet") != "" {
+			t.Error("specific name treated as category")
+		}
+		if r.URL.Query().Get("typeahead") == "false" && r.URL.Query().Get("radius") != "" {
+			t.Error("explicit destination unexpectedly restricted to nearby area")
+		}
+		fmt.Fprintf(w, `{"results":[%s]}`, suggestionFeature("Pão de Açúcar", -48.5, -16.5))
+	}))
+	defer provider.Close()
+	a := suggestionTestAPI(provider.URL)
+	a.suggestions.interval = 0
+	handler := a.handler(t.TempDir())
+	path := "/api/places/suggest?q=P%C3%A3o%20de%20A%C3%A7%C3%BAcar&lat=-15.7939&lon=-47.8828"
+	r := call(t, handler, "GET", path, "")
+	if r.Code != 200 || strings.TrimSpace(r.Body.String()) != "[]" {
+		t.Fatal("automatic search accepted distant result", r.Code, r.Body.String())
+	}
+	r = call(t, handler, "GET", path+"&mode=search", "")
+	if r.Code != 200 || !strings.Contains(r.Body.String(), "Pão de Açúcar") {
+		t.Fatal("explicit destination unavailable", r.Code, r.Body.String())
+	}
+}
+
+func TestSuggestionsWithoutKeyStayUnavailable(t *testing.T) {
+	a := newAPI()
+	a.suggestions.key = ""
+	r := call(t, a.handler(t.TempDir()), "GET", "/api/places/suggest?q=mercado&lat=-15.79&lon=-47.88", "")
+	if r.Code != 503 {
+		t.Fatalf("unconfigured search fabricated results: %d %s", r.Code, r.Body.String())
+	}
+}

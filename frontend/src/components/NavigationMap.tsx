@@ -13,7 +13,6 @@ import type {
   RadarFrame,
   Screen,
   TrafficReport,
-  Coordinate,
   WeatherSample,
 } from "../types";
 import {
@@ -25,6 +24,7 @@ import { distance, formatDistance, formatTime } from "../lib/navigation";
 import { RainAtmosphere } from "./RainAtmosphere";
 import { rainState } from "../lib/rain";
 import { freshTrafficSample } from "../lib/traffic";
+import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -36,7 +36,8 @@ interface Props {
   position: GPSPosition | null;
   journey: Journey | null;
   weatherPoints: WeatherSample[];
-  onViewChange: (center: Coordinate) => void;
+  initialView: MapView;
+  onViewChange: (view: MapView) => void;
   destination: Place | null;
   screen: Screen;
   radarHost: string;
@@ -80,7 +81,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
     const [reducedMotion, setReducedMotion] = useState(
       () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
-    const moveToPerson = (duration: number) => {
+    const moveToPerson = (duration: number, fly = false) => {
       const { position: p, screen, journey } = latest.current;
       const m = map.current;
       if (!m || !p) return;
@@ -93,7 +94,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       const dashboard =
         host?.querySelector(".driving-sheet")?.getBoundingClientRect().height ??
         230;
-      m.easeTo({
+      const options: Parameters<mapboxgl.Map["flyTo"]>[0] = {
         center: [p.lon, p.lat],
         ...(screen === "driving"
           ? chaseCameraLayout(height, dashboard)
@@ -102,7 +103,9 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         padding: { top: 0, bottom: 0, left: 0, right: 0 },
         retainPadding: false,
         duration: reducedMotion ? 0 : duration,
-      });
+      };
+      if (fly) m.flyTo(options);
+      else m.easeTo(options);
     };
 
     const overview = () => {
@@ -141,7 +144,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
     const recenter = () => {
       follow.current = true;
       setFollowing(true);
-      moveToPerson(950);
+      moveToPerson(950, true);
     };
     useImperativeHandle(ref, () => ({ overview, recenter }));
 
@@ -166,8 +169,9 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
             library.accessToken = token;
             style = "mapbox://styles/mapbox/dark-v11";
           } else {
-            library =
-              (await import("maplibre-gl")) as unknown as typeof mapboxgl;
+            library = (await import(
+              "maplibre-gl"
+            )) as unknown as typeof mapboxgl;
             const response = await fetch(
               "https://tiles.openfreemap.org/styles/liberty",
               { signal: AbortSignal.timeout(15_000) },
@@ -206,18 +210,35 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           }
           if (disposed || !container.current) return;
           engine.current = library;
+          const view = latest.current.initialView;
           const m = new library.Map({
             container: container.current,
             style,
-            center: [-47.885, -15.791],
-            zoom: 12.5,
-            pitch: 0,
+            center: [view.lon, view.lat],
+            zoom: view.zoom,
+            pitch: view.pitch,
+            bearing: view.bearing,
+            dragRotate: true,
+            pitchWithRotate: true,
+            touchZoomRotate: true,
+            touchPitch: true,
             attributionControl: false,
             maxZoom: 19,
             maxPitch: 75,
             fadeDuration: 200,
           });
           map.current = m;
+          m.touchZoomRotate.enableRotation();
+          const publishView = () => {
+            const center = m.getCenter();
+            latest.current.onViewChange({
+              lat: center.lat,
+              lon: center.lng,
+              zoom: m.getZoom(),
+              bearing: m.getBearing(),
+              pitch: m.getPitch(),
+            });
+          };
           m.on("resize", () => {
             if (follow.current && latest.current.screen === "driving")
               moveToPerson(0);
@@ -226,10 +247,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
             new library.AttributionControl({ compact: true }),
             "bottom-right",
           );
-          m.on("moveend", () => {
-            const center = m.getCenter();
-            latest.current.onViewChange({ lat: center.lat, lon: center.lng });
-          });
+          m.on("moveend", publishView);
           m.on("dragstart", () => {
             follow.current = false;
             setFollowing(false);
@@ -240,6 +258,14 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
               setFollowing(false);
             }
           });
+          const pauseFollow = (e: object) => {
+            if ("originalEvent" in e && e.originalEvent) {
+              follow.current = false;
+              setFollowing(false);
+            }
+          };
+          m.on("pitchstart", pauseFollow);
+          m.on("zoomstart", pauseFollow);
           m.on("click", (e) => {
             if (!latest.current.picking) return;
             latest.current.onChoosePoint({
@@ -371,8 +397,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
             });
             setReady(true);
             latest.current.onMapReady();
-            const center = m.getCenter();
-            latest.current.onViewChange({ lat: center.lat, lon: center.lng });
+            publishView();
           });
         } catch {
           if (!disposed) {
@@ -544,7 +569,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           content.append(condition);
           const time = document.createElement("small");
           time.textContent = weather
-            ? `Dados ${formatTime(weather.at)} · modelo Open-Meteo`
+            ? `Dados ${formatTime(weather.at)} · ${(weather.rain_sources ?? [weather.source]).join(" + ")}${weather.rain_consensus === "disagree" ? " · fontes divergem sobre chuva" : ""}`
             : "Aguardando próxima atualização";
           content.append(time);
           weatherPopup.current = new library.Popup({

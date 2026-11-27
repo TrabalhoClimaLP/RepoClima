@@ -84,6 +84,9 @@ type WeatherData struct {
 	IsDay           bool       `json:"is_day"`
 	At              time.Time  `json:"at"`
 	Source          string     `json:"source"`
+	// Fontes que opinaram sobre a chuva e o resultado: agree, disagree ou single.
+	RainSources   []string `json:"rain_sources"`
+	RainConsensus string   `json:"rain_consensus"`
 }
 type WeatherSample struct {
 	Position  Coordinate   `json:"position"`
@@ -125,6 +128,7 @@ type placeCacheEntry struct {
 }
 
 type API struct {
+	suggestions                                 *placeSuggestions
 	traffic                                     *TrafficClient
 	http                                        *http.Client
 	osrmURL, weatherURL, geocodingURL, radarURL string
@@ -132,6 +136,10 @@ type API struct {
 	slots                                       chan struct{} // Global cap, including requests from multiple users.
 	weatherMu                                   sync.Mutex
 	weatherCache                                map[string]weatherCacheEntry
+	metURL                                      string
+	metCache                                    map[string]metForecast
+	metPending                                  map[string]chan struct{}
+	weatherTimeout                              time.Duration
 	searchMu                                    sync.Mutex
 	nextSearch                                  time.Time
 	placesCache                                 map[string]placeCacheEntry
@@ -143,10 +151,13 @@ type API struct {
 
 func newAPI() *API {
 	a := &API{
-		http: &http.Client{Timeout: 10 * time.Second}, workers: 4, slots: make(chan struct{}, 8),
+		suggestions: newPlaceSuggestions(),
+		http:        &http.Client{Timeout: 10 * time.Second}, workers: 4, slots: make(chan struct{}, 8),
 		osrmURL: env("OSRM_URL", "https://router.project-osrm.org"), weatherURL: env("WEATHER_URL", "https://api.open-meteo.com"),
 		geocodingURL: env("GEOCODING_URL", "https://nominatim.openstreetmap.org"), radarURL: env("RADAR_URL", "https://api.rainviewer.com/public/weather-maps.json"),
 		weatherCache: make(map[string]weatherCacheEntry), placesCache: make(map[string]placeCacheEntry),
+		metURL: env("MET_URL", "https://api.met.no"), metCache: make(map[string]metForecast), metPending: make(map[string]chan struct{}),
+		weatherTimeout: 8 * time.Second,
 	}
 	a.traffic = newTrafficClient(a)
 	return a
@@ -185,6 +196,7 @@ func (a *API) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("POST /api/route-weather", a.routeWeather)
 	mux.HandleFunc("GET /api/places", a.places)
+	mux.HandleFunc("GET /api/places/suggest", a.suggestPlaces)
 	mux.HandleFunc("GET /api/weather", a.currentWeather)
 	mux.HandleFunc("POST /api/weather/route", a.refreshRouteWeather)
 	mux.HandleFunc("GET /api/radar", a.radar)
