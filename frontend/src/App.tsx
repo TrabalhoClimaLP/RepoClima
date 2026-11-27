@@ -1169,6 +1169,10 @@ export default function App() {
           <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
             Open-Meteo
           </a>
+          <span>·</span>
+          <a href="https://api.met.no/" target="_blank" rel="noreferrer">
+            MET Norway
+          </a>
           {traffic.status?.configured && (
             <>
               <span>·</span>
@@ -1462,7 +1466,8 @@ export default function App() {
                 <strong>Clima e radar são dados diferentes</strong>O radar
                 RainViewer mostra chuva observada. Temperatura, precipitação e
                 visibilidade nos pontos do trajeto são condições atuais do
-                modelo Open-Meteo, sem previsão na chegada.
+                modelo Open-Meteo, sem previsão na chegada. A chuva só é
+                indicada quando Open-Meteo e MET Norway concordam.
               </p>
             </div>
             <div className="about-row">

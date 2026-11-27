@@ -206,6 +206,7 @@ continue autorizado. A PWA não promete rastreamento em segundo plano.
 │   ├── traffic.go               # TomTom, cache e proxy de tiles
 │   ├── traffic_test.go          # Cobertura, cancelamento, cache e credenciais
 │   ├── route_weather.go         # Densidade por distância e Open-Meteo em lote
+│   ├── weather_consensus.go     # Segunda fonte (MET Norway) e regra de consenso
 │   ├── route_weather_test.go
 │   └── env.go                   # Leitura da configuração local
 └── frontend/
@@ -292,6 +293,35 @@ reinterpretar o código WMO.
 | `code` | Código WMO bruto do provedor. Sozinho, nunca indica chuva: `61` com `0 mm` tem `raining: false`. |
 | `condition` | Texto coerente com `raining`: código de chuva sem precipitação vira "Nublado"; precipitação com código seco vira "Chuva". "Trovoadas" e "Neve" seguem o código. |
 | `at` | Horário do dado no provedor. |
+| `rain_sources` | Fontes que opinaram sobre a chuva: `"Open-Meteo"`, `"MET Norway"` ou as duas. |
+| `rain_consensus` | `agree` (as duas concordam), `disagree` (divergem) ou `single` (só uma respondeu). |
+
+#### Consenso entre duas fontes
+
+O backend consulta Open-Meteo e MET Norway em paralelo para cada lote de pontos
+e guarda o resultado consolidado em cache. A regra é determinística:
+
+| Situação | `raining` | `rain_consensus` |
+| --- | --- | --- |
+| As duas indicam chuva | `true` | `agree` |
+| As duas indicam tempo seco | `false` | `agree` |
+| Só uma indica chuva | `false` | `disagree` |
+| Só uma fonte respondeu | o que ela indica | `single` |
+| Nenhuma respondeu | `weather: null` | — |
+
+- Cada fonte vota com a própria medida: a Open-Meteo, com a precipitação dos
+  últimos 15 minutos; o MET Norway, com a prevista para a hora em curso. O
+  limiar é 0,1 mm nas duas.
+- `precipitation_mm`, `code`, temperatura e visibilidade vêm da Open-Meteo
+  quando ela responde. Em `disagree`, `precipitation_mm` pode ser maior que
+  zero com `raining: false`.
+- Se só o MET Norway responder, `source` é `"MET Norway"`, `interval_s` é
+  `3600`, `code` é um código WMO aproximado a partir do símbolo do MET e
+  `visibility_m` é `null`.
+- Dado da Open-Meteo com mais de 30 minutos não participa do consenso.
+- A previsão do MET Norway fica em cache por 3 horas por célula de 0,01°
+  (cerca de 1 km), como exigem os [termos de uso](https://api.met.no/doc/TermsOfService).
+  `MET_URL=off` desliga a segunda fonte.
 
 Dados ausentes:
 
@@ -300,8 +330,8 @@ Dados ausentes:
 - Resposta do provedor sem precipitação, código, temperatura ou unidades
   esperadas é descartada inteira e vira `weather: null`. Nenhum campo é
   preenchido com zero.
-- Dado com `at` há mais de 30 minutos também é tratado como desconhecido pelo
-  frontend (`rainState` em `frontend/src/lib/rain.ts`).
+- Dado com `at` há mais de 30 minutos é descartado pelo backend antes do
+  consenso e também é tratado como desconhecido pelo frontend (`rainState` em `frontend/src/lib/rain.ts`).
 
 No frontend, `frontend/src/lib/rain.ts` é o único lugar que decide o que é
 chuva: `rainState` devolve `rain`, `dry` ou `unknown`, e `hazard` separa
@@ -472,6 +502,7 @@ Se rodar na pasta errada, use `make backend`/`make frontend` a partir da raiz.
 
 Referências: [OSRM](https://project-osrm.org/docs/v5.24.0/api/),
 [Open-Meteo](https://open-meteo.com/en/docs),
+[MET Norway Locationforecast](https://api.met.no/weatherapi/locationforecast/2.0/documentation) (dados sob CC BY 4.0),
 [Mapbox GL JS](https://docs.mapbox.com/mapbox-gl-js/),
 [Nominatim](https://operations.osmfoundation.org/policies/nominatim/).
 

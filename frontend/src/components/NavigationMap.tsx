@@ -569,7 +569,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           content.append(condition);
           const time = document.createElement("small");
           time.textContent = weather
-            ? `Dados ${formatTime(weather.at)} · modelo Open-Meteo`
+            ? `Dados ${formatTime(weather.at)} · ${(weather.rain_sources ?? [weather.source]).join(" + ")}${weather.rain_consensus === "disagree" ? " · fontes divergem sobre chuva" : ""}`
             : "Aguardando próxima atualização";
           content.append(time);
           weatherPopup.current = new library.Popup({

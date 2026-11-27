@@ -6,18 +6,25 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
+// Os testes não consultam a segunda fonte real; os de consenso apontam
+// metURL para um servidor local.
+func init() { os.Setenv("MET_URL", "off") }
+
 func weatherJSON(visibility bool) string {
-	hourly := `"time":[1794394800],"visibility":[12500]`
+	// O provedor simulado responde com a hora atual: dado antigo não vale.
+	now := fmt.Sprint(time.Now().Unix() / 900 * 900)
+	hourly := `"time":[` + now + `],"visibility":[12500]`
 	if !visibility {
-		hourly = `"time":[1794394800],"visibility":[null]`
+		hourly = `"time":[` + now + `],"visibility":[null]`
 	}
-	return `{"current":{"time":1794394800,"interval":900,"temperature_2m":24.5,"weather_code":61,"precipitation":1.2,"is_day":1},"current_units":{"temperature_2m":"°C","precipitation":"mm"},"hourly":{` + hourly + `},"hourly_units":{"visibility":"m"}}`
+	return `{"current":{"time":` + now + `,"interval":900,"temperature_2m":24.5,"weather_code":61,"precipitation":1.2,"is_day":1},"current_units":{"temperature_2m":"°C","precipitation":"mm"},"hourly":{` + hourly + `},"hourly_units":{"visibility":"m"}}`
 }
 
 func weatherBatchJSON(r *http.Request, visibility bool) string {
