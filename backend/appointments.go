@@ -164,6 +164,42 @@ func (s *AppointmentStore) listAppointments() []Appointment {
 	return out
 }
 
+// deleteAppointment remove um compromisso pelo ID e limpa suas notificações vinculadas.
+func (s *AppointmentStore) deleteAppointment(id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.appointments {
+		if s.appointments[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return false, nil
+	}
+
+	prevAppts := append([]Appointment(nil), s.appointments...)
+	prevNotifs := append([]Notification(nil), s.notifications...)
+
+	s.appointments = append(s.appointments[:idx], s.appointments[idx+1:]...)
+	filteredNotifs := s.notifications[:0]
+	for _, n := range s.notifications {
+		if n.AppointmentID != id {
+			filteredNotifs = append(filteredNotifs, n)
+		}
+	}
+	s.notifications = filteredNotifs
+
+	if err := s.saveLocked(); err != nil {
+		s.appointments = prevAppts
+		s.notifications = prevNotifs
+		return false, err
+	}
+	return true, nil
+}
+
 // upcomingAppointments retorna cópias dos compromissos ativos dentro da janela informada
 // que ainda possuem alguma notificação pendente.
 func (s *AppointmentStore) upcomingAppointments(now time.Time, window time.Duration) []Appointment {
@@ -305,6 +341,27 @@ func (a *API) listAppointments(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{
 		"appointments": a.appointments.listAppointments(),
 	})
+}
+
+// deleteAppointment exclui um compromisso cadastrado pelo seu identificador.
+func (a *API) deleteAppointment(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		fail(w, 400, "invalid_id", "Informe o identificador do compromisso.")
+		return
+	}
+
+	deleted, err := a.appointments.deleteAppointment(id)
+	if err != nil {
+		fail(w, 500, "storage_unavailable", "Não foi possível excluir o compromisso.")
+		return
+	}
+	if !deleted {
+		fail(w, 404, "not_found", "Compromisso não encontrado.")
+		return
+	}
+
+	w.WriteHeader(204)
 }
 
 // listNotifications responde com a lista de notificações geradas pelo monitoramento.

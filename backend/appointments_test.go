@@ -144,3 +144,44 @@ func TestAppointmentWorkerPoolAlertsAndDeduplication(t *testing.T) {
 		t.Fatalf("flags de notificação não foram atualizadas: %+v", stored[0])
 	}
 }
+
+// TestDeleteAppointmentRemovesNotificationsAndPersists valida a exclusão via DELETE /api/appointments/{id},
+// garantindo que as notificações vinculadas ao compromisso também sejam removidas no disco.
+func TestDeleteAppointmentRemovesNotificationsAndPersists(t *testing.T) {
+	t.Setenv("APPOINTMENTS_FILE", filepath.Join(t.TempDir(), "appointments.json"))
+
+	a := newAPI()
+	handler := a.handler(t.TempDir())
+
+	appt, err := a.appointments.addAppointment(Appointment{
+		Title:       "Compromisso Temporário",
+		Origin:      Coordinate{Lat: -15.79, Lon: -47.88},
+		Destination: Coordinate{Lat: -15.80, Lon: -47.90},
+		EventTime:   time.Now().Add(1 * time.Hour).UTC(),
+		IsOutdoor:   true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.appointments.recordNotification(appt.ID, "weather", "Alerta de chuva", "Chuva prevista"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Excluir ID inexistente deve retornar 404 Not Found
+	if res := call(t, handler, "DELETE", "/api/appointments/id-inexistente", ""); res.Code != 404 {
+		t.Fatalf("esperado 404, recebido %d", res.Code)
+	}
+
+	// 2. Excluir compromisso existente deve retornar 204 No Content
+	if res := call(t, handler, "DELETE", "/api/appointments/"+appt.ID, ""); res.Code != 204 {
+		t.Fatalf("esperado 204, recebido %d: %s", res.Code, res.Body.String())
+	}
+
+	// 3. Confirma remoção em memória e após recarregar o arquivo JSON
+	reloaded := newAPI()
+	if len(reloaded.appointments.listAppointments()) != 0 || len(reloaded.appointments.listNotifications()) != 0 {
+		t.Fatalf("esperado listas vazias após exclusão, recebido appts=%d notifs=%d",
+			len(reloaded.appointments.listAppointments()),
+			len(reloaded.appointments.listNotifications()))
+	}
+}
