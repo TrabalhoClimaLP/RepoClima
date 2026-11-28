@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,16 +77,12 @@ type WeatherData struct {
 	Code            int        `json:"code"`
 	Condition       string     `json:"condition"`
 	PrecipitationMM float64    `json:"precipitation_mm"`
-	Raining         bool       `json:"raining"`
 	IntervalS       int        `json:"interval_s"`
 	VisibilityM     *float64   `json:"visibility_m"`
 	VisibilityAt    *time.Time `json:"visibility_at"`
 	IsDay           bool       `json:"is_day"`
 	At              time.Time  `json:"at"`
 	Source          string     `json:"source"`
-	// Fontes que opinaram sobre a chuva e o resultado: agree, disagree ou single.
-	RainSources   []string `json:"rain_sources"`
-	RainConsensus string   `json:"rain_consensus"`
 }
 type WeatherSample struct {
 	Position  Coordinate   `json:"position"`
@@ -101,9 +98,13 @@ type RouteResponse struct {
 	Traffic     *TrafficReport  `json:"traffic,omitempty"`
 }
 type Place struct {
-	Name     string     `json:"name"`
-	Address  string     `json:"address"`
-	Position Coordinate `json:"position"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Address      string     `json:"address"`
+	Position     Coordinate `json:"position"`
+	DurationS    *float64   `json:"duration_s,omitempty"`
+	Status       string     `json:"status"`
+	OpeningHours string     `json:"-"`
 }
 type RadarFrame struct {
 	Time int64  `json:"time"`
@@ -126,7 +127,6 @@ type placeCacheEntry struct {
 }
 
 type API struct {
-	suggestions                                 *placeSuggestions
 	traffic                                     *TrafficClient
 	http                                        *http.Client
 	osrmURL, weatherURL, geocodingURL, radarURL string
@@ -134,10 +134,6 @@ type API struct {
 	slots                                       chan struct{} // Global cap, including requests from multiple users.
 	weatherMu                                   sync.Mutex
 	weatherCache                                map[string]weatherCacheEntry
-	metURL                                      string
-	metCache                                    map[string]metForecast
-	metPending                                  map[string]chan struct{}
-	weatherTimeout                              time.Duration
 	searchMu                                    sync.Mutex
 	nextSearch                                  time.Time
 	placesCache                                 map[string]placeCacheEntry
@@ -148,13 +144,10 @@ type API struct {
 
 func newAPI() *API {
 	a := &API{
-		suggestions: newPlaceSuggestions(),
-		http:        &http.Client{Timeout: 10 * time.Second}, workers: 4, slots: make(chan struct{}, 8),
+		http: &http.Client{Timeout: 10 * time.Second}, workers: 4, slots: make(chan struct{}, 8),
 		osrmURL: env("OSRM_URL", "https://router.project-osrm.org"), weatherURL: env("WEATHER_URL", "https://api.open-meteo.com"),
 		geocodingURL: env("GEOCODING_URL", "https://nominatim.openstreetmap.org"), radarURL: env("RADAR_URL", "https://api.rainviewer.com/public/weather-maps.json"),
 		weatherCache: make(map[string]weatherCacheEntry), placesCache: make(map[string]placeCacheEntry),
-		metURL: env("MET_URL", "https://api.met.no"), metCache: make(map[string]metForecast), metPending: make(map[string]chan struct{}),
-		weatherTimeout: 8 * time.Second,
 	}
 	a.traffic = newTrafficClient(a)
 	return a
@@ -193,7 +186,7 @@ func (a *API) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("POST /api/route-weather", a.routeWeather)
 	mux.HandleFunc("GET /api/places", a.places)
-	mux.HandleFunc("GET /api/places/suggest", a.suggestPlaces)
+	mux.HandleFunc("GET /api/places/{id}", a.placeDetails)
 	mux.HandleFunc("GET /api/weather", a.currentWeather)
 	mux.HandleFunc("POST /api/weather/route", a.refreshRouteWeather)
 	mux.HandleFunc("GET /api/radar", a.radar)
@@ -343,6 +336,10 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if !inDF(points[len(points)-1]) { // destino precisa estar no DF
+		fail(w, 400, "outside_df", "O destino precisa estar dentro do Distrito Federal.")
+		return
+	}
 	samples := spacedRouteSamples(route.Geometry.Coordinates, route.DistanceM)
 	if request.Samples > len(samples) {
 		samples = sampleRoute(route.Geometry.Coordinates, request.Samples)
@@ -485,26 +482,8 @@ func (a *API) nearestRoad(ctx context.Context, position Coordinate) (RoadAccess,
 	return RoadAccess{Requested: position, RoadPosition: point, DistanceM: distance(position, point), Name: body.Waypoints[0].Name}, nil
 }
 
-// Contrato de chuva (issue #25): chuva ativa exige precipitação medida no
-// intervalo do provedor. O código WMO sozinho nunca indica chuva, e neve não
-// conta como chuva. 0,1 mm é a resolução da Open-Meteo.
-const rainThresholdMM = 0.1
-
-func snowCode(code int) bool { return code >= 71 && code <= 77 || code == 85 || code == 86 }
-func isRaining(code int, precipitationMM float64) bool {
-	return precipitationMM >= rainThresholdMM && !snowCode(code)
-}
-
-// O texto acompanha o campo raining: um código de chuva sem precipitação no
-// intervalo aparece como "Nublado", e precipitação com código seco, como "Chuva".
-func condition(code int, raining bool) string {
+func condition(code int) string {
 	switch {
-	case code >= 95:
-		return "Trovoadas"
-	case snowCode(code):
-		return "Neve"
-	case raining:
-		return "Chuva"
 	case code == 0:
 		return "Céu limpo"
 	case code <= 2:
@@ -513,8 +492,12 @@ func condition(code int, raining bool) string {
 		return "Nublado"
 	case code == 45 || code == 48:
 		return "Nevoeiro"
+	case code >= 95:
+		return "Trovoadas"
+	case code >= 71 && code <= 77 || code == 85 || code == 86:
+		return "Neve"
 	case code >= 51 && code <= 67 || code >= 80 && code <= 82:
-		return "Nublado"
+		return "Chuva"
 	default:
 		return "Condição variável"
 	}
@@ -542,7 +525,379 @@ func (a *API) currentWeather(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, data)
 }
 
+var (
+	reSiglaNum  = regexp.MustCompile(`(?i)\b(SQS|SQN|CLN|CLS|SHIS|QI|QL)\s*0*(\d+)\b`)
+	reSiglaSolo = regexp.MustCompile(`(?i)\b(SQS|SQN|CLN|CLS|SHIS|QI|QL)\b`)
+	reBloco     = regexp.MustCompile(`(?i)\b(?:bloco|bl)\.?\s*([A-Z])\b`)
+)
+
+func normalizeDFAddress(q string) string {
+	q = strings.Join(strings.Fields(q), " ")
+	achouSigla := reSiglaSolo.MatchString(q)
+	q = reSiglaNum.ReplaceAllStringFunc(q, func(m string) string {
+		p := reSiglaNum.FindStringSubmatch(m)
+		return strings.ToUpper(p[1]) + " " + p[2]
+	})
+	q = reSiglaSolo.ReplaceAllStringFunc(q, strings.ToUpper)
+	q = reBloco.ReplaceAllStringFunc(q, func(m string) string {
+		p := reBloco.FindStringSubmatch(m)
+		return "Bloco " + strings.ToUpper(p[1])
+	})
+	lower := strings.ToLower(q)
+	if achouSigla && !strings.Contains(lower, "brasília") && !strings.Contains(lower, "brasilia") {
+		q += ", Brasília, DF"
+	}
+	return q
+}
+
+const (
+	dfMinLat = -16.05
+	dfMaxLat = -15.50
+	dfMinLon = -48.28
+	dfMaxLon = -47.30
+)
+
+// Nominatim: left,top,right,bottom = lon_min,lat_max,lon_max,lat_min
+var dfViewbox = fmt.Sprintf("%.2f,%.2f,%.2f,%.2f", dfMinLon, dfMaxLat, dfMaxLon, dfMinLat)
+
+func inDF(c Coordinate) bool {
+	return c.Lat >= dfMinLat && c.Lat <= dfMaxLat && c.Lon >= dfMinLon && c.Lon <= dfMaxLon
+}
+
 // Nominatim requests are explicit submissions, serialized at <=1 request/second.
+
+var siglasDF = map[string]string{
+	"SQS": "Superquadra Sul", "SQN": "Superquadra Norte",
+	"CLN": "Comércio Local Norte", "CLS": "Comércio Local Sul",
+	"SHIS": "Setor de Habitações Individuais Sul",
+	"QI":   "Quadra Interna", "QL": "Quadra do Lago",
+}
+
+var reBlocoFim = regexp.MustCompile(`(?i),?\s*Bloco [A-Z]\b`)
+
+type nominatimItem struct {
+	Name      string            `json:"name"`
+	Display   string            `json:"display_name"`
+	Lat       string            `json:"lat"`
+	Lon       string            `json:"lon"`
+	OsmType   string            `json:"osm_type"`
+	OsmID     int64             `json:"osm_id"`
+	ExtraTags map[string]string `json:"extratags"`
+}
+
+// Variantes da consulta, da mais específica para a mais genérica.
+func dfQueryCandidates(q string) []string {
+	out := []string{q}
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		for _, o := range out {
+			if o == s {
+				return
+			}
+		}
+		out = append(out, s)
+	}
+	semBloco := reBlocoFim.ReplaceAllString(q, "")
+	add(semBloco)
+	extenso := reSiglaNum.ReplaceAllStringFunc(semBloco, func(m string) string {
+		p := reSiglaNum.FindStringSubmatch(m)
+		return siglasDF[strings.ToUpper(p[1])] + " " + p[2]
+	})
+	add(extenso)
+	return out
+}
+
+func (a *API) aguardaNominatim(ctx context.Context) error {
+	if wait := time.Until(a.nextSearch); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	a.nextSearch = time.Now().Add(1100 * time.Millisecond)
+	return nil
+}
+
+// #30 viabilidade
+
+const (
+	StatusAberto24h       = "ABERTO_24H"
+	StatusViavel          = "VIÁVEL"
+	StatusFechandoEmBreve = "FECHANDO_EM_BREVE"
+	StatusFechado         = "FECHADO"
+	StatusDesconhecido    = "DESCONHECIDO"
+	fechandoEmBreveMin    = 60
+)
+
+var brt = time.FixedZone("BRT", -3*3600)
+
+// weekSchedule[dia] = intervalos em minutos desde 00:00 (0=domingo ... 6=sábado).
+type weekSchedule [7][][2]int
+
+var (
+	reDiaTok = regexp.MustCompile(`^(?:Mo|Tu|We|Th|Fr|Sa|Su)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?(?:,(?:Mo|Tu|We|Th|Fr|Sa|Su)(?:-(?:Mo|Tu|We|Th|Fr|Sa|Su))?)*$`)
+	reHora   = regexp.MustCompile(`^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$`)
+	diaIdx   = map[string]int{"Su": 0, "Mo": 1, "Tu": 2, "We": 3, "Th": 4, "Fr": 5, "Sa": 6}
+)
+
+func parseDias(tok string) []int {
+	var out []int
+	for _, part := range strings.Split(tok, ",") {
+		ini, fim, isRange := strings.Cut(part, "-")
+		a := diaIdx[ini]
+		b := a
+		if isRange {
+			b = diaIdx[fim]
+		}
+		for d := a; ; d = (d + 1) % 7 {
+			out = append(out, d)
+			if d == b {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func parseIntervalos(s string) ([][2]int, bool) {
+	var out [][2]int
+	for _, part := range strings.Split(s, ",") {
+		m := reHora.FindStringSubmatch(strings.TrimSpace(part))
+		if m == nil {
+			return nil, false
+		}
+		h1, _ := strconv.Atoi(m[1])
+		m1, _ := strconv.Atoi(m[2])
+		h2, _ := strconv.Atoi(m[3])
+		m2, _ := strconv.Atoi(m[4])
+		ini, fim := h1*60+m1, h2*60+m2
+		if m1 > 59 || m2 > 59 || ini >= 1440 || fim > 1440 {
+			return nil, false
+		}
+		if fim <= ini {
+			fim += 1440
+		}
+		out = append(out, [2]int{ini, fim})
+	}
+	return out, len(out) > 0
+}
+
+func parseOpeningHours(raw string) (weekSchedule, bool) {
+	var sched weekSchedule
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return sched, false
+	}
+	if raw == "24/7" {
+		for d := range sched {
+			sched[d] = [][2]int{{0, 1440}}
+		}
+		return sched, true
+	}
+	for _, rule := range strings.Split(raw, ";") {
+		rule = strings.TrimSpace(rule)
+		if rule == "" {
+			continue
+		}
+		dias := []int{0, 1, 2, 3, 4, 5, 6}
+		resto := rule
+		if first, rest, found := strings.Cut(rule, " "); found {
+			if strings.HasPrefix(first, "PH") || strings.HasPrefix(first, "SH") {
+				continue
+			}
+			if reDiaTok.MatchString(first) {
+				dias = parseDias(first)
+				resto = strings.TrimSpace(rest)
+			}
+		}
+		if low := strings.ToLower(resto); low == "off" || low == "closed" {
+			for _, d := range dias {
+				sched[d] = nil
+			}
+			continue
+		}
+		iv, ok := parseIntervalos(resto)
+		if !ok {
+			return sched, false
+		}
+		for _, d := range dias {
+			sched[d] = iv
+		}
+	}
+	return sched, true
+}
+
+func is24h(s weekSchedule) bool {
+	for _, ivs := range s {
+		if len(ivs) == 0 || ivs[0][0] != 0 || ivs[0][1] < 1440 {
+			return false
+		}
+	}
+	return true
+}
+
+func abertoEm(s weekSchedule, t time.Time) (bool, int) {
+	dia := int(t.Weekday())
+	minutos := t.Hour()*60 + t.Minute()
+	for _, iv := range s[dia] {
+		if minutos >= iv[0] && minutos < iv[1] {
+			return true, iv[1] - minutos
+		}
+	}
+	ontem := (dia + 6) % 7
+	for _, iv := range s[ontem] {
+		if iv[1] > 1440 && minutos+1440 >= iv[0] && minutos+1440 < iv[1] {
+			return true, iv[1] - (minutos + 1440)
+		}
+	}
+	return false, 0
+}
+
+// Considera a hora em que a pessoa CHEGA (agora + deslocamento).
+func statusFuncionamento(raw string, agora time.Time, deslocamento time.Duration) string {
+	sched, ok := parseOpeningHours(raw)
+	if !ok {
+		return StatusDesconhecido
+	}
+	if is24h(sched) {
+		return StatusAberto24h
+	}
+	aberto, restante := abertoEm(sched, agora.In(brt).Add(deslocamento))
+	switch {
+	case !aberto:
+		return StatusFechado
+	case restante <= fechandoEmBreveMin:
+		return StatusFechandoEmBreve
+	default:
+		return StatusViavel
+	}
+}
+
+// Tempo (segundos) da origem até cada destino, em UMA chamada OSRM /table.
+func (a *API) travelTimes(ctx context.Context, origin Coordinate, dests []Coordinate) ([]*float64, error) {
+	out := make([]*float64, len(dests))
+	if len(dests) == 0 {
+		return out, nil
+	}
+	parts := []string{fmt.Sprintf("%.6f,%.6f", origin.Lon, origin.Lat)}
+	idx := make([]string, len(dests))
+	for i, d := range dests {
+		parts = append(parts, fmt.Sprintf("%.6f,%.6f", d.Lon, d.Lat))
+		idx[i] = strconv.Itoa(i + 1)
+	}
+	query := url.Values{"sources": {"0"}, "destinations": {strings.Join(idx, ";")}, "annotations": {"duration"}}
+	address := strings.TrimRight(a.osrmURL, "/") + "/table/v1/driving/" + strings.Join(parts, ";") + "?" + query.Encode()
+	var body struct {
+		Code      string       `json:"code"`
+		Durations [][]*float64 `json:"durations"`
+	}
+	child, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := a.get(child, address, &body); err != nil {
+		return out, err
+	}
+	if body.Code != "Ok" || len(body.Durations) != 1 || len(body.Durations[0]) != len(dests) {
+		return out, errors.New("resposta inválida do OSRM /table")
+	}
+	copy(out, body.Durations[0])
+	return out, nil
+}
+
+func (a *API) enrichViability(ctx context.Context, origin Coordinate, places []Place) []Place {
+	out := make([]Place, len(places))
+	copy(out, places)
+	dests := make([]Coordinate, len(out))
+	for i, pl := range out {
+		dests[i] = pl.Position
+	}
+	tempos, err := a.travelTimes(ctx, origin, dests)
+	if err != nil {
+		log.Printf("places: OSRM /table falhou: %v", err)
+	}
+	agora := time.Now()
+	for i := range out {
+		var desloc time.Duration
+		if tempos[i] != nil {
+			secs := *tempos[i]
+			out[i].DurationS = &secs
+			desloc = time.Duration(secs * float64(time.Second))
+		}
+		out[i].Status = statusFuncionamento(out[i].OpeningHours, agora, desloc)
+	}
+	return out
+}
+
+func osmID(t string, id int64) string {
+	if t == "" || id == 0 {
+		return ""
+	}
+	return strings.ToUpper(t[:1]) + strconv.FormatInt(id, 10)
+}
+
+// ---------- busca ----------
+
+type placesError struct {
+	status        int
+	code, message string
+}
+
+func (a *API) lookupPlaces(ctx context.Context, q, key string) ([]Place, *placesError) {
+	a.searchMu.Lock()
+	defer a.searchMu.Unlock()
+	if cached, ok := a.placesCache[key]; ok && time.Now().Before(cached.expires) {
+		return cached.places, nil
+	}
+	places := make([]Place, 0, 6)
+	for _, cand := range dfQueryCandidates(q) {
+		if err := a.aguardaNominatim(ctx); err != nil {
+			return nil, &placesError{504, "timeout", "Busca cancelada."}
+		}
+		query := url.Values{
+			"q": {cand}, "format": {"jsonv2"}, "limit": {"6"}, "accept-language": {"pt-BR"},
+			"viewbox": {dfViewbox}, "bounded": {"1"},
+			"extratags": {"1"},
+		}
+		log.Printf("places: tentando q=%q", cand)
+		var values []nominatimItem
+		if err := a.get(ctx, strings.TrimRight(a.geocodingURL, "/")+"/search?"+query.Encode(), &values); err != nil {
+			log.Printf("places: erro do Nominatim: %v", err)
+			return nil, &placesError{502, "search_unavailable", "Não foi possível buscar lugares. Tente novamente."}
+		}
+		for _, v := range values {
+			lat, e1 := strconv.ParseFloat(v.Lat, 64)
+			lon, e2 := strconv.ParseFloat(v.Lon, 64)
+			position := Coordinate{lat, lon}
+			if e1 != nil || e2 != nil || !position.valid() || !inDF(position) {
+				continue
+			}
+			name := v.Name
+			if name == "" {
+				name, _, _ = strings.Cut(v.Display, ",")
+			}
+			places = append(places, Place{
+				ID:           osmID(v.OsmType, v.OsmID),
+				Name:         name,
+				Address:      v.Display,
+				Position:     position,
+				OpeningHours: v.ExtraTags["opening_hours"],
+			})
+		}
+		if len(places) > 0 {
+			break
+		}
+	}
+	if len(places) > 0 {
+		if len(a.placesCache) > 200 {
+			clear(a.placesCache)
+		}
+		a.placesCache[key] = placeCacheEntry{places, time.Now().Add(10 * time.Minute)}
+	}
+	return places, nil
+}
+
 func (a *API) places(w http.ResponseWriter, r *http.Request) {
 	p, err := queryCoordinate(r)
 	if err != nil {
@@ -554,55 +909,149 @@ func (a *API) places(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_query", "Digite entre 3 e 200 caracteres.")
 		return
 	}
+	q = normalizeDFAddress(q) // #28
 	key := fmt.Sprintf("%s|%.2f|%.2f", strings.ToLower(q), p.Lat, p.Lon)
+	found, perr := a.lookupPlaces(r.Context(), q, key)
+	if perr != nil {
+		fail(w, perr.status, perr.code, perr.message)
+		return
+	}
+	respond(w, 200, a.enrichViability(r.Context(), p, found)) // #30
+}
+
+// ---------- #31: detalhes sob demanda (2ª instância) ----------
+
+type DayHours struct {
+	Day    string   `json:"day"`
+	Closed bool     `json:"closed"`
+	Hours  []string `json:"hours"` // ex.: ["08:00-12:00", "14:00-18:00"]
+}
+
+type PlaceDetails struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Address      string     `json:"address"`
+	Position     Coordinate `json:"position"`
+	OpeningHours string     `json:"opening_hours"` // texto bruto do OpenStreetMap
+	Schedule     []DayHours `json:"schedule"`      // grade por dia (vazia se não houver horário)
+	Status       string     `json:"status"`
+	Phone        string     `json:"phone,omitempty"`
+	Website      string     `json:"website,omitempty"`
+}
+
+type detailsEntry struct {
+	data    PlaceDetails
+	expires time.Time
+}
+
+var (
+	reOsmID      = regexp.MustCompile(`^[NWR][0-9]{1,15}$`)
+	detailsMu    sync.Mutex
+	detailsCache = map[string]detailsEntry{}
+	// ordem de exibição: segunda a domingo (índices de weekSchedule: 0=domingo)
+	ordemDias = [7]int{1, 2, 3, 4, 5, 6, 0}
+	nomesDia  = [7]string{"Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"}
+)
+
+func hhmm(m int) string {
+	if m > 1440 { // intervalo que passa da meia-noite
+		m -= 1440
+	}
+	return fmt.Sprintf("%02d:%02d", m/60, m%60)
+}
+
+// Transforma o horário bruto do OSM em uma grade legível por dia.
+func buildSchedule(raw string) []DayHours {
+	sched, ok := parseOpeningHours(raw)
+	if !ok {
+		return []DayHours{}
+	}
+	out := make([]DayHours, 0, 7)
+	for _, d := range ordemDias {
+		dh := DayHours{Day: nomesDia[d], Hours: []string{}}
+		for _, iv := range sched[d] {
+			dh.Hours = append(dh.Hours, hhmm(iv[0])+"-"+hhmm(iv[1]))
+		}
+		dh.Closed = len(dh.Hours) == 0
+		out = append(out, dh)
+	}
+	return out
+}
+
+func (a *API) placeDetails(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToUpper(strings.TrimSpace(r.PathValue("id")))
+	if !reOsmID.MatchString(id) {
+		fail(w, 400, "invalid_id", "ID inválido. Use o formato N123456, W123456 ou R123456.")
+		return
+	}
+
+	detailsMu.Lock()
+	cached, ok := detailsCache[id]
+	detailsMu.Unlock()
+	if ok && time.Now().Before(cached.expires) {
+		cached.data.Status = statusFuncionamento(cached.data.OpeningHours, time.Now(), 0)
+		respond(w, 200, cached.data)
+		return
+	}
+
+	// Mesmo limite de 1 req/s do Nominatim usado na busca.
 	a.searchMu.Lock()
 	defer a.searchMu.Unlock()
-	if cached, ok := a.placesCache[key]; ok && time.Now().Before(cached.expires) {
-		respond(w, 200, cached.places)
+	if err := a.aguardaNominatim(r.Context()); err != nil {
+		fail(w, 504, "timeout", "Consulta cancelada.")
 		return
 	}
-	if wait := time.Until(a.nextSearch); wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-r.Context().Done():
-			fail(w, 504, "timeout", "Busca cancelada.")
-			return
-		}
+	query := url.Values{
+		"osm_ids": {id}, "format": {"jsonv2"}, "accept-language": {"pt-BR"},
+		"extratags": {"1"}, "addressdetails": {"1"},
 	}
-	a.nextSearch = time.Now().Add(1100 * time.Millisecond)
-	query := url.Values{"q": {q}, "format": {"jsonv2"}, "limit": {"6"}, "accept-language": {"pt-BR"}, "viewbox": {fmt.Sprintf("%f,%f,%f,%f", max(-180, p.Lon-.3), min(85, p.Lat+.3), min(180, p.Lon+.3), max(-85, p.Lat-.3))}, "bounded": {"0"}}
-	var values []struct {
-		Name    string `json:"name"`
-		Display string `json:"display_name"`
-		Lat     string `json:"lat"`
-		Lon     string `json:"lon"`
-	}
-	if err := a.get(r.Context(), strings.TrimRight(a.geocodingURL, "/")+"/search?"+query.Encode(), &values); err != nil {
-		fail(w, 502, "search_unavailable", "Não foi possível buscar lugares. Tente novamente.")
+	var values []nominatimItem
+	if err := a.get(r.Context(), strings.TrimRight(a.geocodingURL, "/")+"/lookup?"+query.Encode(), &values); err != nil {
+		log.Printf("placeDetails: erro do Nominatim: %v", err)
+		fail(w, 502, "details_unavailable", "Não foi possível carregar os detalhes. Tente novamente.")
 		return
 	}
-	places := make([]Place, 0, len(values))
-	for _, v := range values {
-		lat, e1 := strconv.ParseFloat(v.Lat, 64)
-		lon, e2 := strconv.ParseFloat(v.Lon, 64)
-		position := Coordinate{lat, lon}
-		if e1 != nil || e2 != nil || !position.valid() {
-			continue
-		}
-		name := v.Name
-		if name == "" {
-			name, _, _ = strings.Cut(v.Display, ",")
-		}
-		places = append(places, Place{name, v.Display, position})
+	if len(values) == 0 {
+		fail(w, 404, "not_found", "Lugar não encontrado.")
+		return
 	}
-	if len(a.placesCache) > 200 {
-		clear(a.placesCache)
+	v := values[0]
+	lat, e1 := strconv.ParseFloat(v.Lat, 64)
+	lon, e2 := strconv.ParseFloat(v.Lon, 64)
+	pos := Coordinate{lat, lon}
+	if e1 != nil || e2 != nil || !pos.valid() || !inDF(pos) {
+		fail(w, 404, "not_found", "Lugar não encontrado no Distrito Federal.")
+		return
 	}
-	a.placesCache[key] = placeCacheEntry{places, time.Now().Add(10 * time.Minute)}
-	respond(w, 200, places)
+	name := v.Name
+	if name == "" {
+		name, _, _ = strings.Cut(v.Display, ",")
+	}
+	raw := v.ExtraTags["opening_hours"]
+	phone := v.ExtraTags["phone"]
+	if phone == "" {
+		phone = v.ExtraTags["contact:phone"]
+	}
+	website := v.ExtraTags["website"]
+	if website == "" {
+		website = v.ExtraTags["contact:website"]
+	}
+	data := PlaceDetails{
+		ID: id, Name: name, Address: v.Display, Position: pos,
+		OpeningHours: raw, Schedule: buildSchedule(raw),
+		Status: statusFuncionamento(raw, time.Now(), 0),
+		Phone:  phone, Website: website,
+	}
+
+	detailsMu.Lock()
+	if len(detailsCache) > 200 {
+		clear(detailsCache)
+	}
+	detailsCache[id] = detailsEntry{data, time.Now().Add(30 * time.Minute)}
+	detailsMu.Unlock()
+	respond(w, 200, data)
 }
+
 func (a *API) radar(w http.ResponseWriter, r *http.Request) {
 	a.radarMu.Lock()
 	defer a.radarMu.Unlock()
