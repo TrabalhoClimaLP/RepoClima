@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// Struct de um compromisso, com as informações de ponto de partida, ponto de destino, horário, se o evento é ao ar livre e flags de notificação, para evitar notificação duplicada da hora de partir ou do tempo
-
+// Appointment representa um compromisso com ponto de partida, ponto de destino,
+// horário, indicador de evento ao ar livre e flags de notificação para evitar
+// alertas duplicados de partida ou de clima.
 type Appointment struct {
 	ID                string     `json:"id"`
 	Title             string     `json:"title"`
@@ -27,8 +28,8 @@ type Appointment struct {
 	CreatedAt         time.Time  `json:"created_at"`
 }
 
-// Struct de uma notificação para um compromisso específico. Pode ser uma notificação de partida (departure), ou de tempo (weather)
-
+// Notification representa um alerta gerado para um compromisso específico,
+// podendo ser de hora de sair ("departure") ou de previsão de chuva ("weather").
 type Notification struct {
 	ID            string    `json:"id"`
 	AppointmentID string    `json:"appointment_id"`
@@ -38,26 +39,26 @@ type Notification struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-// Struct auxiliar que agrupa compromissos e notificações em um único objeto, para
-
+// persistedState agrupa compromissos e notificações em um único objeto
+// para serializar e carregar o arquivo JSON.
 type persistedState struct {
 	Appointments  []Appointment  `json:"appointments"`
 	Notifications []Notification `json:"notifications"`
 }
 
-// Gerencia a memória dos compromissos no arquivo data/appontments.json
-
+// AppointmentStore gerencia os compromissos e notificações em memória
+// sincronizados com o arquivo data/appointments.json.
 type AppointmentStore struct {
-	mu   sync.RWMutex // Cadeado de leitura e escrite. Permite litura simultânea de vários compromissos, mas trava outras rotinas quando uma precisa alterar dados
-	path string       // Caminho do arquivo
+	mu   sync.RWMutex // Cadeado de leitura e escrita: permite leitura simultânea, mas trava outras goroutines durante alterações.
+	path string       // Caminho do arquivo JSON no disco.
 
-	// Slices de memória dos compromissos e notificações para acesso rápido
+	// Slices em memória dos compromissos e notificações para acesso rápido.
 	appointments  []Appointment
 	notifications []Notification
 }
 
-// Construtor do repositório de compromissos
-
+// newAppointmentStore inicializa o repositório de compromissos carregando
+// os dados existentes no disco, caso o arquivo já tenha sido criado.
 func newAppointmentStore(path string) (*AppointmentStore, error) {
 	store := &AppointmentStore{
 		path:          path,
@@ -65,10 +66,10 @@ func newAppointmentStore(path string) (*AppointmentStore, error) {
 		notifications: []Notification{},
 	}
 
-	//Tenta ler o arquivo de compromissos no caminho especificado
+	// Tenta ler o arquivo de compromissos no caminho especificado.
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return store, nil // Se o arquivo não existe, retorna um repositório vazio
+		return store, nil // Se o arquivo não existe, retorna um repositório vazio.
 	}
 	if err != nil {
 		return nil, fmt.Errorf("ler arquivo de compromissos: %w", err)
@@ -90,16 +91,15 @@ func newAppointmentStore(path string) (*AppointmentStore, error) {
 	return store, nil
 }
 
-// Método que grava em memória uma instância de compromisso
-
+// saveLocked grava no disco o estado atual em memória de forma atômica.
+// O sufixo Locked comunica por convenção que o método exige que store.mu.Lock()
+// já esteja adquirido antes da chamada.
 func (s *AppointmentStore) saveLocked() error {
-	// O sufixo Locked está aqui por convenção. Ele comunica que o método exige que a rotina esteja travada andes da função poder ser chamada
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
 		return err
 	}
 
-	// Formata o arquivo JSON com indentação
-
+	// Formata o payload JSON com indentação.
 	payload, err := json.MarshalIndent(persistedState{
 		Appointments:  s.appointments,
 		Notifications: s.notifications,
@@ -107,16 +107,15 @@ func (s *AppointmentStore) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	// Cria um arquivo temporário
 
+	// Cria um arquivo temporário na mesma pasta para garantir substituição atômica.
 	tmpFile, err := os.CreateTemp(filepath.Dir(s.path), "appointments-*.tmp")
 	if err != nil {
 		return err
 	}
 	tmpPath := tmpFile.Name()
 
-	// Escreve no arquivo temporário, fecha ele e o renomeia para substituir o arquivo antigo
-
+	// Escreve no arquivo temporário, fecha-o e o renomeia para substituir o arquivo antigo.
 	if _, err := tmpFile.Write(payload); err != nil {
 		tmpFile.Close()
 		_ = os.Remove(tmpPath)
@@ -130,16 +129,13 @@ func (s *AppointmentStore) saveLocked() error {
 	return os.Rename(tmpPath, s.path)
 }
 
-// Método que adiciona um novo compromisso
-
+// addAppointment adiciona um novo compromisso em memória e persiste no disco.
 func (s *AppointmentStore) addAppointment(appt Appointment) (Appointment, error) {
-	// Adquire os cadeados de leitura e escrita do compromisso
-
+	// Adquire o cadeado exclusivo de escrita.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Gera um ID baseado no TimeStamp em nanossegundos
-
+	// Gera um ID baseado no timestamp em nanossegundos.
 	if appt.ID == "" {
 		appt.ID = fmt.Sprintf("apt-%d", time.Now().UnixNano())
 	}
@@ -147,8 +143,7 @@ func (s *AppointmentStore) addAppointment(appt Appointment) (Appointment, error)
 		appt.CreatedAt = time.Now().UTC()
 	}
 
-	// Chama saveLocked() para salvar o compromisso no slice de memória. Se houver erro, desfaz a inserção.
-
+	// Salva no slice em memória e persiste via saveLocked(). Se houver erro no disco, desfaz a inserção.
 	s.appointments = append(s.appointments, appt)
 	if err := s.saveLocked(); err != nil {
 		s.appointments = s.appointments[:len(s.appointments)-1]
@@ -157,21 +152,20 @@ func (s *AppointmentStore) addAppointment(appt Appointment) (Appointment, error)
 	return appt, nil
 }
 
-// Retorna uma cópia dos compromissos no slice
-
+// listAppointments retorna uma cópia segura dos compromissos armazenados.
 func (s *AppointmentStore) listAppointments() []Appointment {
-	// Adquire apenas o cadeado de leitura
+	// Adquire apenas o cadeado de leitura.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	// Cria um novo slice e copia os elementos para ele
+	// Cria um novo slice e copia os elementos para evitar alterações externas sem lock.
 	out := make([]Appointment, len(s.appointments))
 	copy(out, s.appointments)
 	return out
 }
 
-// Método que retorna cópias dos compromissos ativos dentro da janela informada que ainda possuem alguma notificação pendente
-
+// upcomingAppointments retorna cópias dos compromissos ativos dentro da janela informada
+// que ainda possuem alguma notificação pendente.
 func (s *AppointmentStore) upcomingAppointments(now time.Time, window time.Duration) []Appointment {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -191,13 +185,13 @@ func (s *AppointmentStore) upcomingAppointments(now time.Time, window time.Durat
 	return due
 }
 
-// Método que lança uma notificação quando detecta a hora de sair ou chuva no local de destino. A notificação é uma única operação atômica. Se a gravação falhar, o compromisso é marcado como não notificado
-
+// recordNotification registra uma notificação de partida ou clima em uma única operação atômica.
+// Se a gravação no disco falhar, o estado em memória é revertido.
 func (s *AppointmentStore) recordNotification(apptID, kind, title, message string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	// Localiza o compromisso por ID
+	// Localiza o compromisso por ID.
 	idx := -1
 	for i := range s.appointments {
 		if s.appointments[i].ID == apptID {
@@ -209,8 +203,7 @@ func (s *AppointmentStore) recordNotification(apptID, kind, title, message strin
 		return false, nil
 	}
 
-	// Se o compromisso não tiver sido notificado, marca-o como notificado (para evitar alertas duplicados)
-
+	// Se o compromisso ainda não tiver sido notificado, marca-o para evitar alertas duplicados.
 	switch kind {
 	case "departure":
 		if s.appointments[idx].DepartureNotified {
@@ -226,8 +219,7 @@ func (s *AppointmentStore) recordNotification(apptID, kind, title, message strin
 		return false, fmt.Errorf("tipo de notificação inválido: %s", kind)
 	}
 
-	// Cria a notificaçõa
-
+	// Cria a notificação.
 	notif := Notification{
 		ID:            fmt.Sprintf("ntf-%d", time.Now().UnixNano()),
 		AppointmentID: apptID,
@@ -238,8 +230,7 @@ func (s *AppointmentStore) recordNotification(apptID, kind, title, message strin
 	}
 	s.notifications = append(s.notifications, notif)
 
-	// Reverte o estado em memória se a gravação falhar
-
+	// Reverte o estado em memória se a gravação no disco falhar.
 	if err := s.saveLocked(); err != nil {
 		if kind == "departure" {
 			s.appointments[idx].DepartureNotified = false
@@ -252,19 +243,19 @@ func (s *AppointmentStore) recordNotification(apptID, kind, title, message strin
 	return true, nil
 }
 
-// Retorna uma cópia das notificações no slice
-
+// listNotifications retorna uma cópia segura das notificações armazenadas.
 func (s *AppointmentStore) listNotifications() []Notification {
-	// Adquire apenas o cadeado de leitura
+	// Adquire apenas o cadeado de leitura.
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	// Cria um novo slice e copia os elementos para ele
+	// Cria um novo slice e copia os elementos para evitar alterações externas sem lock.
 	out := make([]Notification, len(s.notifications))
 	copy(out, s.notifications)
 	return out
 }
 
+// CreateAppointmentRequest define o payload esperado em POST /api/appointments.
 type CreateAppointmentRequest struct {
 	Title       string      `json:"title"`
 	Origin      *Coordinate `json:"origin"`
@@ -273,6 +264,7 @@ type CreateAppointmentRequest struct {
 	IsOutdoor   bool        `json:"is_outdoor"`
 }
 
+// createAppointment valida os dados recebidos e cadastra um novo compromisso.
 func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
 	var req CreateAppointmentRequest
 	if !decode(w, r, &req) {
@@ -308,12 +300,14 @@ func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
 	respond(w, 201, created)
 }
 
+// listAppointments responde com a lista de compromissos cadastrados.
 func (a *API) listAppointments(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{
 		"appointments": a.appointments.listAppointments(),
 	})
 }
 
+// listNotifications responde com a lista de notificações geradas pelo monitoramento.
 func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, map[string]any{
 		"notifications": a.appointments.listNotifications(),
@@ -380,6 +374,8 @@ func (a *API) checkAppointments(ctx context.Context, now time.Time) {
 	wg.Wait()
 }
 
+// evaluateAppointment verifica em paralelo o tempo de trajeto (OSRM) e a previsão
+// de chuva no destino para decidir se dispara notificações de saída ou de clima.
 func (a *API) evaluateAppointment(ctx context.Context, appt Appointment, now time.Time) {
 	var wg sync.WaitGroup
 

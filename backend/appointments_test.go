@@ -12,13 +12,21 @@ import (
 	"time"
 )
 
+// TestAppointmentsEndpointsAndPersistence valida o fluxo completo das Issues #32 e #33:
+// regras de validação da entrada, criação via POST, listagem via GET e persistência no arquivo JSON.
 func TestAppointmentsEndpointsAndPersistence(t *testing.T) {
+	// Direciona o arquivo de persistência para um diretório temporário isolado do teste,
+	// garantindo que o teste não altere dados reais nem deixe lixo no disco ao terminar.
 	t.Setenv("APPOINTMENTS_FILE", filepath.Join(t.TempDir(), "appointments.json"))
 
 	a := newAPI()
 	handler := a.handler(t.TempDir())
 
-	// 1. Validações de entrada (400 Bad Request)
+	// 1. Validações de entrada (deve retornar 400 Bad Request para payloads inválidos):
+	// - Objeto vazio
+	// - Título curto demais (menos de 2 caracteres)
+	// - Latitude fora do intervalo válido (-85 a 85)
+	// - Horário do compromisso no passado
 	for _, invalid := range []string{
 		`{}`,
 		`{"title":"A","origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.80,"lon":-47.90},"event_time":"2099-01-01T12:00:00Z"}`,
@@ -30,7 +38,8 @@ func TestAppointmentsEndpointsAndPersistence(t *testing.T) {
 		}
 	}
 
-	// 2. Cadastro válido (201 Created)
+	// 2. Cadastro válido (deve retornar 201 Created com ID e timestamps preenchidos):
+	// Define um compromisso ao ar livre para 2 horas no futuro em Brasília.
 	future := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
 	payload := `{"title":"Parque da Cidade","origin":{"lat":-15.7939,"lon":-47.8828},"destination":{"lat":-15.8032,"lon":-47.9084},"event_time":"` + future + `","is_outdoor":true}`
 	res := call(t, handler, "POST", "/api/appointments", payload)
@@ -38,6 +47,7 @@ func TestAppointmentsEndpointsAndPersistence(t *testing.T) {
 		t.Fatalf("esperado 201, recebido %d: %s", res.Code, res.Body.String())
 	}
 
+	// Decodifica a resposta JSON para verificar se o ID e os campos foram salvos corretamente.
 	var created Appointment
 	if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
 		t.Fatal(err)
@@ -46,7 +56,8 @@ func TestAppointmentsEndpointsAndPersistence(t *testing.T) {
 		t.Fatalf("compromisso inesperado: %+v", created)
 	}
 
-	// 3. Listagem de compromissos e notificações (200 OK)
+	// 3. Consulta dos endpoints de listagem (deve retornar 200 OK):
+	// Verifica se GET /api/appointments retorna o compromisso recém-criado.
 	listRes := call(t, handler, "GET", "/api/appointments", "")
 	if listRes.Code != 200 {
 		t.Fatalf("esperado 200, recebido %d", listRes.Code)
@@ -58,42 +69,53 @@ func TestAppointmentsEndpointsAndPersistence(t *testing.T) {
 		t.Fatalf("listagem inválida: %s (%v)", listRes.Body.String(), err)
 	}
 
+	// Verifica se GET /api/notifications responde com sucesso (inicialmente vazio).
 	notifRes := call(t, handler, "GET", "/api/notifications", "")
 	if notifRes.Code != 200 {
 		t.Fatalf("esperado 200 em /api/notifications, recebido %d", notifRes.Code)
 	}
 
-	// 4. Recarregamento do disco (valida persistência JSON da #32)
+	// 4. Simulação de reinicialização do servidor (valida a persistência atômica da Issue #32):
+	// Cria uma nova instância da API lendo o mesmo arquivo JSON do disco e confirma que o compromisso sobreviveu.
 	reloaded := newAPI()
 	if items := reloaded.appointments.listAppointments(); len(items) != 1 || items[0].ID != created.ID {
 		t.Fatalf("persistência falhou ao recarregar: %+v", items)
 	}
 }
 
+// TestAppointmentWorkerPoolAlertsAndDeduplication valida a Issue #34:
+// execução concorrente dos workers para rota e clima, disparo dos alertas de saída e chuva,
+// e bloqueio de notificações duplicadas em execuções consecutivas do scheduler.
 func TestAppointmentWorkerPoolAlertsAndDeduplication(t *testing.T) {
 	t.Setenv("APPOINTMENTS_FILE", filepath.Join(t.TempDir(), "appointments.json"))
 
+	// Sobe um servidor HTTP falso (httptest) para simular as respostas externas de OSRM e Open-Meteo
+	// sem depender de internet ou sofrer com instabilidade de APIs externas durante o teste.
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/nearest/"):
+			// Simula a via transitável mais próxima do ponto de origem.
 			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"Via inicial"}]}`)
 		case strings.HasPrefix(r.URL.Path, "/route/"):
-			// Simula trajeto de 30 minutos (1800s)
+			// Simula um trajeto de 30 minutos (1800 segundos) entre origem e destino.
 			fmt.Fprint(w, `{"code":"Ok","routes":[{"distance":15000,"duration":1800,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.90,-15.80]]},"legs":[]}]}`)
 		default:
-			// weatherJSON(true) já retorna precipitation: 1.2mm e code: 61 (chuva ativa)
+			// Simula previsão meteorológica com chuva ativa (1.2 mm de precipitação e código WMO 61).
 			fmt.Fprint(w, weatherBatchJSON(r, true))
 		}
 	}))
 	defer provider.Close()
 
+	// Redireciona as URLs de rota e clima da API para o servidor falso local.
 	a := newAPI()
 	a.osrmURL = provider.URL
 	a.weatherURL = provider.URL
 	a.http = provider.Client()
 
 	now := time.Now().UTC()
-	// Compromisso ao ar livre daqui a 35 min (com trajeto de 30 min + 10 min margem, já passou da hora de sair)
+	// Cadastra um compromisso ao ar livre marcado para daqui a 35 minutos.
+	// Como o trajeto leva 30 min + 10 min de margem de segurança (40 min no total),
+	// o horário ideal de saída já foi ultrapassado e o worker deve disparar o alerta imediatamente.
 	appt, err := a.appointments.addAppointment(Appointment{
 		Title:       "Futebol no Parque",
 		Origin:      Coordinate{Lat: -15.79, Lon: -47.88},
@@ -105,15 +127,18 @@ func TestAppointmentWorkerPoolAlertsAndDeduplication(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Executa duas rodadas seguidas para garantir que não gera notificações duplicadas
+	// Executa duas rodadas seguidas do scheduler no mesmo instante para garantir
+	// que as flags DepartureNotified e WeatherNotified impedem alertas duplicados.
 	a.checkAppointments(context.Background(), now)
 	a.checkAppointments(context.Background(), now)
 
+	// Deve existir exatamente 1 notificação de partida ("departure") e 1 de chuva ("weather").
 	notifs := a.appointments.listNotifications()
 	if len(notifs) != 2 {
 		t.Fatalf("esperado exatamente 2 notificações (departure + weather), recebido %d: %+v", len(notifs), notifs)
 	}
 
+	// Confirma que as duas flags de controle foram gravadas como true no compromisso.
 	stored := a.appointments.listAppointments()
 	if stored[0].ID != appt.ID || !stored[0].DepartureNotified || !stored[0].WeatherNotified {
 		t.Fatalf("flags de notificação não foram atualizadas: %+v", stored[0])
