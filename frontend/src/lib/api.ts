@@ -117,6 +117,24 @@ export const fetchAppointments = async (signal?: AbortSignal) => {
   return data.appointments ?? [];
 };
 
+export async function deleteAppointment(
+  id: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const timeout = AbortSignal.timeout(38_000);
+  const signalToUse = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetch(`/api/appointments/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    signal: signalToUse,
+  });
+  if (!response.ok && response.status !== 204) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(
+      body.error?.message ?? "Não foi possível excluir o compromisso.",
+    );
+  }
+}
+
 export const fetchNotifications = async (signal?: AbortSignal) => {
   const data = await request<{ notifications: AppNotification[] }>(
     "/api/notifications",

@@ -1534,6 +1534,10 @@ export default function App() {
               setToast("Compromisso agendado para monitoramento.");
               return created;
             }}
+            onDelete={async (id) => {
+              await appointmentsState.remove(id);
+              setToast("Compromisso excluído.");
+            }}
             onRefresh={() => appointmentsState.refresh()}
             onNavigateTo={(place) => void chooseDestination(place)}
             onClose={() => setAppointmentsOpen(false)}

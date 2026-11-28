@@ -2446,3 +2446,20 @@ button:active:not(:disabled) {
   background: #233d36;
   color: #a7d6c0;
 }
+
+.appt-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #2d3e4b;
+}
+.appt-card-actions .text-button {
+  padding: 4px 0;
+}
+.appt-card-actions .icon-button {
+  width: 32px;
+  height: 32px;
+  color: #e08d8d;
+}

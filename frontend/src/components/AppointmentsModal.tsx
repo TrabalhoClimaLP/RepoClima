@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import type {
   AppNotification,
@@ -47,6 +48,7 @@ export function AppointmentsModal({
   error,
   onClearError,
   onSchedule,
+  onDelete,
   onRefresh,
   onNavigateTo,
   onClose,
@@ -60,6 +62,7 @@ export function AppointmentsModal({
   error: string;
   onClearError: () => void;
   onSchedule: (input: CreateAppointmentInput) => Promise<Appointment>;
+  onDelete: (id: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onNavigateTo: (place: Place) => void;
   onClose: () => void;
@@ -358,19 +361,28 @@ export function AppointmentsModal({
                       <span className="appt-tag notified">Chuva alertada</span>
                     )}
                   </div>
-                  <button
-                    className="text-button"
-                    onClick={() => {
-                      onClose();
-                      onNavigateTo({
-                        name: appt.title,
-                        address: `${appt.destination.lat.toFixed(4)}, ${appt.destination.lon.toFixed(4)}`,
-                        position: appt.destination,
-                      });
-                    }}
-                  >
-                    <Navigation2 size={15} /> Traçar rota agora
-                  </button>
+                  <div className="appt-card-actions">
+                    <button
+                        className="text-button"
+                        onClick={() => {
+                        onClose();
+                        onNavigateTo({
+                            name: appt.title,
+                            address: `${appt.destination.lat.toFixed(4)}, ${appt.destination.lon.toFixed(4)}`,
+                            position: appt.destination,
+                        });
+                        }}
+                    >
+                        <Navigation2 size={15} /> Traçar rota agora
+                    </button>
+                    <button
+                        className="icon-button"
+                        aria-label={`Excluir ${appt.title}`}
+                        onClick={() => void onDelete(appt.id)}
+                    >
+                        <Trash2 size={16} />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

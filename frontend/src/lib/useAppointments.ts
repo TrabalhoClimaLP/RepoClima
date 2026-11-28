@@ -8,6 +8,7 @@ import {
   createAppointment,
   fetchAppointments,
   fetchNotifications,
+  deleteAppointment,
 } from "./api";
 
 export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
@@ -99,6 +100,22 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     [],
   );
 
+  const remove = useCallback(async (id: string) => {
+    setError("");
+    try {
+      await deleteAppointment(id);
+      setAppointments((prev) => prev.filter((item) => item.id !== id));
+      setNotifications((prev) =>
+        prev.filter((item) => item.appointment_id !== id),
+      );
+      seenIds.current?.clear();
+    } catch (e) {
+      const msg = (e as Error).message;
+      setError(msg);
+      throw e;
+    }
+  }, []);
+
   return {
     appointments,
     notifications,
@@ -107,5 +124,6 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     setError,
     refresh,
     schedule,
+    remove,
   };
 }
