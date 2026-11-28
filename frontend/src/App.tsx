@@ -5,7 +5,9 @@ import {
   ArrowUp,
   ArrowUpLeft,
   ArrowUpRight,
+  Bell,
   Bookmark,
+  CalendarClock,
   Check,
   ChevronRight,
   CloudRain,
@@ -69,6 +71,8 @@ import { hazard, radarFrameIsLive, rainState } from "./lib/rain";
 import { useTraffic } from "./lib/useTraffic";
 import { trafficAhead, trafficSummary } from "./lib/traffic";
 import { TrafficPanel } from "./components/TrafficPanel";
+import { useAppointments } from "./lib/useAppointments";
+import { AppointmentsModal } from "./components/AppointmentsModal";
 
 function toGPS(value: GeolocationPosition): GPSPosition {
   return {
@@ -129,6 +133,10 @@ export default function App() {
   const [rerouting, setRerouting] = useState(false);
   const [voice, setVoice] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+  const [appointmentsOpen, setAppointmentsOpen] = useState(false);
+  const appointmentsState = useAppointments((alert) => {
+    setToast(`${alert.title}: ${alert.message}`);
+  });
   const map = useRef<MapHandle>(null);
   const app = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLElement>(null);
@@ -671,14 +679,27 @@ export default function App() {
             </span>
             repo<b>clima</b>
           </button>
-          <button
-            className="avatar-button"
-            onClick={() => setMenuOpen(true)}
-            aria-label="Abrir menu"
-            aria-expanded={menuOpen}
-          >
-            <Menu size={22} />
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              className="avatar-button"
+              onClick={() => setAppointmentsOpen(true)}
+              aria-label="Compromissos e alertas"
+            >
+              {appointmentsState.notifications.length > 0 ? (
+                <Bell size={20} color="var(--blue)" />
+              ) : (
+                <CalendarClock size={20} />
+              )}
+            </button>
+            <button
+              className="avatar-button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Abrir menu"
+              aria-expanded={menuOpen}
+            >
+              <Menu size={22} />
+            </button>
+          </div>
         </header>
         {!online && (
           <div className="offline-banner" role="status">
@@ -1220,6 +1241,8 @@ export default function App() {
             onAbout={() => setAboutOpen(true)}
             onClearHistory={clearHistory}
             onResetFilters={resetFilters}
+            onAppointments={() => setAppointmentsOpen(true)}
+            alertCount={appointmentsState.notifications.length}
             recentCount={recent.length}
           />
         )}
@@ -1236,6 +1259,7 @@ export default function App() {
             }}
           />
         )}
+
         {library && (
           <Modal
             title={library === "saved" ? "Meus lugares" : "Destinos recentes"}
@@ -1494,6 +1518,26 @@ export default function App() {
               Vamos nessa <ArrowRight size={19} />
             </button>
           </Modal>
+        )}
+        {appointmentsOpen && (
+          <AppointmentsModal
+            origin={position ?? viewCenter}
+            hasGPS={!!position}
+            initialDestination={destination}
+            appointments={appointmentsState.appointments}
+            notifications={appointmentsState.notifications}
+            busy={appointmentsState.busy}
+            error={appointmentsState.error}
+            onClearError={() => appointmentsState.setError("")}
+            onSchedule={async (input) => {
+              const created = await appointmentsState.schedule(input);
+              setToast("Compromisso agendado para monitoramento.");
+              return created;
+            }}
+            onRefresh={() => appointmentsState.refresh()}
+            onNavigateTo={(place) => void chooseDestination(place)}
+            onClose={() => setAppointmentsOpen(false)}
+          />
         )}
       </div>
     </div>

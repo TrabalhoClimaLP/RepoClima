@@ -2281,3 +2281,168 @@ button:active:not(:disabled) {
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* Compromissos e alertas proativos (Épico #20) */
+.appt-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.appt-tabs button {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #202e38;
+  border: 1px solid #34475199;
+  color: #9ab1c0;
+  font-size: 12px;
+  font-weight: 550;
+}
+.appt-tabs button.active {
+  background: #173044ed;
+  border-color: var(--blue);
+  color: var(--blue);
+}
+.appt-badge {
+  background: var(--blue);
+  color: #112a39;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.appt-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.appt-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.appt-field > span {
+  font-size: 11px;
+  color: #9ab1c0;
+}
+.appt-field > input {
+  padding: 12px 14px;
+  background: #131d25;
+  border: 1px solid #384e5e;
+  border-radius: 12px;
+  color: #f0f5f8;
+}
+.appt-selected-dest {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #203441;
+  border: 1px solid #497c9966;
+  color: var(--blue);
+}
+.appt-selected-dest strong {
+  display: block;
+  font-size: 12px;
+  color: #e9f0f4;
+}
+.appt-selected-dest small {
+  display: block;
+  font-size: 10px;
+  color: #9ab1c0;
+  margin-top: 3px;
+}
+.appt-results {
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid #2b3d4a;
+  border-radius: 12px;
+  padding: 0 12px;
+  background: #131d25;
+}
+.appt-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.appt-notif-list,
+.appt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.appt-notif-card {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 13px;
+  border-radius: 13px;
+  background: #203441;
+  border: 1px solid #45779466;
+  color: #cde8f7;
+}
+.appt-notif-card.is-departure {
+  background: #3d3323;
+  border-color: #96723b66;
+  color: #f5d8a8;
+}
+.appt-notif-card strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.appt-notif-card p {
+  font-size: 11px;
+  line-height: 1.5;
+}
+.appt-notif-card small {
+  display: block;
+  font-size: 9px;
+  opacity: 0.75;
+  margin-top: 6px;
+}
+.appt-card {
+  padding: 13px;
+  border-radius: 13px;
+  background: #202e38;
+  border: 1px solid #34475199;
+}
+.appt-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.appt-card-top strong {
+  font-size: 13px;
+}
+.appt-card-top span {
+  font-size: 11px;
+  color: var(--blue);
+  white-space: nowrap;
+}
+.appt-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.appt-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #17232c;
+  color: #a5bdcc;
+}
+.appt-tag.notified {
+  background: #233d36;
+  color: #a7d6c0;
+}

@@ -1,5 +1,8 @@
 import type {
+  AppNotification,
+  Appointment,
   Coordinate,
+  CreateAppointmentInput,
   Journey,
   Place,
   Radar,
@@ -88,3 +91,36 @@ export const fetchRouteTraffic = (
     body: JSON.stringify({ samples }),
     signal,
   });
+
+  export const createAppointment = (
+  input: CreateAppointmentInput,
+  signal?: AbortSignal,
+) =>
+  request<Appointment>("/api/appointments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: input.title,
+      origin: { lat: input.origin.lat, lon: input.origin.lon },
+      destination: { lat: input.destination.lat, lon: input.destination.lon },
+      event_time: input.event_time,
+      is_outdoor: input.is_outdoor,
+    }),
+    signal,
+  });
+
+export const fetchAppointments = async (signal?: AbortSignal) => {
+  const data = await request<{ appointments: Appointment[] }>(
+    "/api/appointments",
+    { signal },
+  );
+  return data.appointments ?? [];
+};
+
+export const fetchNotifications = async (signal?: AbortSignal) => {
+  const data = await request<{ notifications: AppNotification[] }>(
+    "/api/notifications",
+    { signal },
+  );
+  return data.notifications ?? [];
+};
