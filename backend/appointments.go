@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -408,7 +409,7 @@ func (a *API) evaluateAppointment(ctx context.Context, appt Appointment, now tim
 			checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 
-			weather, err := a.weather(checkCtx, appt.Destination)
+			weather, err := a.forecastAt(checkCtx, appt.Destination, appt.EventTime)
 			if err != nil || !weather.Raining {
 				return
 			}
@@ -419,4 +420,65 @@ func (a *API) evaluateAppointment(ctx context.Context, appt Appointment, now tim
 	}
 
 	wg.Wait()
+}
+
+// forecastAt consulta a previsão horária da Open-Meteo para o horário exato do compromisso (target).
+// Se a previsão horária falhar, faz fallback para o clima atual (a.weather).
+func (a *API) forecastAt(ctx context.Context, pos Coordinate, target time.Time) (WeatherData, error) {
+	query := url.Values{
+		"latitude":      {fmt.Sprintf("%.4f", pos.Lat)},
+		"longitude":     {fmt.Sprintf("%.4f", pos.Lon)},
+		"hourly":        {"precipitation,weather_code"},
+		"forecast_days": {"2"},
+		"timezone":      {"UTC"},
+	}
+	endpoint := strings.TrimRight(a.weatherURL, "/") + "/v1/forecast?" + query.Encode()
+
+	var body struct {
+		Hourly struct {
+			Time          []string  `json:"time"`
+			Precipitation []float64 `json:"precipitation"`
+			WeatherCode   []int     `json:"weather_code"`
+		} `json:"hourly"`
+	}
+
+	if err := a.get(ctx, endpoint, &body); err != nil {
+		return a.weather(ctx, pos)
+	}
+
+	n := min(len(body.Hourly.Time), len(body.Hourly.Precipitation), len(body.Hourly.WeatherCode))
+	if n == 0 {
+		return a.weather(ctx, pos)
+	}
+
+	targetUTC := target.UTC()
+	bestIdx := 0
+	bestDiff := time.Duration(1<<63 - 1)
+	for i := 0; i < n; i++ {
+		t, err := time.Parse("2006-01-02T15:04", body.Hourly.Time[i])
+		if err != nil {
+			continue
+		}
+		diff := t.Sub(targetUTC)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff < bestDiff {
+			bestDiff = diff
+			bestIdx = i
+		}
+	}
+
+	code := body.Hourly.WeatherCode[bestIdx]
+	precip := body.Hourly.Precipitation[bestIdx]
+	raining := isRaining(code, precip)
+
+	return WeatherData{
+		Code:            code,
+		Condition:       condition(code, raining),
+		PrecipitationMM: precip,
+		Raining:         raining,
+		At:              targetUTC,
+		Source:          "open-meteo-hourly",
+	}, nil
 }
