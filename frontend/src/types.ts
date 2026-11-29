@@ -107,3 +107,32 @@ export interface TrafficStatus {
   tiles: string;
   attribution: string;
 }
+
+export interface Appointment {
+  id: string;
+  title: string;
+  origin: Coordinate;
+  destination: Coordinate;
+  event_time: string;
+  is_outdoor: boolean;
+  departure_notified: boolean;
+  weather_notified: boolean;
+  created_at: string;
+}
+
+export interface CreateAppointmentInput {
+  title: string;
+  origin: Coordinate;
+  destination: Coordinate;
+  event_time: string;
+  is_outdoor: boolean;
+}
+
+export interface AppNotification {
+  id: string;
+  appointment_id: string;
+  type: "departure" | "weather";
+  title: string;
+  message: string;
+  created_at: string;
+}
