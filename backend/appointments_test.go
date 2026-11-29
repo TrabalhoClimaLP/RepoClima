@@ -185,3 +185,79 @@ func TestDeleteAppointmentRemovesNotificationsAndPersists(t *testing.T) {
 			len(reloaded.appointments.listNotifications()))
 	}
 }
+
+func TestRainAlertUsesForecastAtEventTime(t *testing.T) {
+	nowHour := time.Now().UTC().Truncate(time.Hour)
+	eventHour := nowHour.Add(2 * time.Hour)
+	nowStr := nowHour.Format("2006-01-02T15:04")
+	eventStr := eventHour.Format("2006-01-02T15:04")
+
+	t.Run("sol agora e chuva no horario do compromisso", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"current": map[string]any{
+					"temperature_2m": 28.0,
+					"precipitation":  0.0,
+					"weather_code":   0,
+					"is_day":         1,
+					"time":           nowStr,
+					"interval":       900,
+				},
+				"hourly": map[string]any{
+					"time":          []string{nowStr, eventStr},
+					"precipitation": []float64{0.0, 8.5},
+					"weather_code":  []int{0, 63},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		api := newAPI()
+		api.weatherURL = srv.URL
+
+		got, err := api.forecastAt(context.Background(), Coordinate{Lat: -15.79, Lon: -47.88}, eventHour)
+		if err != nil {
+			t.Fatalf("forecastAt falhou: %v", err)
+		}
+		if !got.Raining {
+			t.Fatalf("esperava Raining=true no horario do compromisso (%s), mas obteve false (condition=%q)", eventStr, got.Condition)
+		}
+		if got.PrecipitationMM != 8.5 {
+			t.Fatalf("esperava PrecipitationMM=8.5, mas obteve %.1f", got.PrecipitationMM)
+		}
+	})
+
+	t.Run("chuva agora e sol no horario do compromisso", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"current": map[string]any{
+					"temperature_2m": 21.0,
+					"precipitation":  10.0,
+					"weather_code":   65,
+					"is_day":         1,
+					"time":           nowStr,
+					"interval":       900,
+				},
+				"hourly": map[string]any{
+					"time":          []string{nowStr, eventStr},
+					"precipitation": []float64{10.0, 0.0},
+					"weather_code":  []int{65, 1},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		api := newAPI()
+		api.weatherURL = srv.URL
+
+		got, err := api.forecastAt(context.Background(), Coordinate{Lat: -15.79, Lon: -47.88}, eventHour)
+		if err != nil {
+			t.Fatalf("forecastAt falhou: %v", err)
+		}
+		if got.Raining {
+			t.Fatalf("esperava Raining=false no horario do compromisso (%s), mas obteve true (condition=%q)", eventStr, got.Condition)
+		}
+	})
+}
