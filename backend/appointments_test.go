@@ -466,3 +466,149 @@ func TestUpdateAppointmentOriginRecalculatesDeparture(t *testing.T) {
 		t.Fatalf("esperava 1 alerta de saída após atualizar origem, obteve %d", len(store.listNotifications()))
 	}
 }
+
+func TestWeatherAlertSnoozeAndPermanentDismiss(t *testing.T) {
+	// Mock Open-Meteo retornando chuva (weather_code 63, 4.2 mm)
+	weatherSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		nowUTC := time.Now().UTC().Truncate(time.Hour)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"hourly": map[string]any{
+				"time": []string{
+					nowUTC.Format("2006-01-02T15:04"),
+					nowUTC.Add(time.Hour).Format("2006-01-02T15:04"),
+				},
+				"precipitation": []float64{4.2, 3.5},
+				"weather_code":  []int{63, 63},
+			},
+		})
+	}))
+	defer weatherSrv.Close()
+
+	// Mock OSRM retornando trajeto curto (5 min) para que o alerta de saída ainda não dispare
+	osrmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": "Ok",
+			"routes": []map[string]any{
+				{
+					"distance": 3000.0,
+					"duration": 300.0,
+					"geometry": map[string]any{
+						"type":        "LineString",
+						"coordinates": [][]float64{{-47.88, -15.79}, {-47.90, -15.80}},
+					},
+					"legs": []any{},
+				},
+			},
+		})
+	}))
+	defer osrmSrv.Close()
+
+	api := newAPI()
+	api.weatherURL = weatherSrv.URL
+	api.osrmURL = osrmSrv.URL
+
+	store, err := newAppointmentStore(filepath.Join(t.TempDir(), "appointments.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.appointments = store
+	h := api.handler("")
+
+	// 1. Cria compromisso ao ar livre daqui a 45 minutos
+	eventTime := time.Now().UTC().Add(45 * time.Minute)
+	payload := fmt.Sprintf(`{
+		"title": "Treino no Parque",
+		"origin": {"lat": -15.7900, "lon": -47.8800},
+		"origin_label": "Casa",
+		"destination": {"lat": -15.8000, "lon": -47.9000},
+		"destination_label": "Parque da Cidade",
+		"event_time": %q,
+		"is_outdoor": true
+	}`, eventTime.Format(time.RFC3339))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/appointments", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("esperava 201, obteve %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var created Appointment
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Dispara o alerta inicial de chuva
+	now := time.Now().UTC()
+	api.checkAppointments(context.Background(), now)
+	notifs := store.listNotifications()
+	if len(notifs) != 1 || notifs[0].Type != "weather" {
+		t.Fatalf("esperava 1 notificação de chuva, obteve %+v", notifs)
+	}
+
+	// 3. Silencia temporariamente apenas o alerta de chuva por 1 minuto
+	snoozeReq := httptest.NewRequest(
+		http.MethodPost,
+		"/api/appointments/"+created.ID+"/snooze",
+		strings.NewReader(`{"minutes":1,"type":"weather"}`),
+	)
+	snoozeReq.Header.Set("Content-Type", "application/json")
+	snoozeRec := httptest.NewRecorder()
+	h.ServeHTTP(snoozeRec, snoozeReq)
+	if snoozeRec.Code != http.StatusOK {
+		t.Fatalf("esperava 200 ao silenciar chuva, obteve %d: %s", snoozeRec.Code, snoozeRec.Body.String())
+	}
+
+	var snoozed Appointment
+	if err := json.Unmarshal(snoozeRec.Body.Bytes(), &snoozed); err != nil {
+		t.Fatal(err)
+	}
+	if snoozed.DepartureNotified {
+		t.Fatalf("silenciar chuva não deveria marcar DepartureNotified como true")
+	}
+	if len(store.listNotifications()) != 0 {
+		t.Fatalf("esperava notificação de chuva limpa durante soneca")
+	}
+
+	// 4. Antes de vencer 1 minuto, não dispara novamente
+	api.checkAppointments(context.Background(), now.Add(30*time.Second))
+	if len(store.listNotifications()) != 0 {
+		t.Fatalf("não deveria disparar alerta de chuva antes de expirar 1 minuto")
+	}
+
+	// 5. Após vencer 1 minuto, o alerta de chuva volta a disparar
+	api.checkAppointments(context.Background(), now.Add(2*time.Minute))
+	notifs = store.listNotifications()
+	if len(notifs) != 1 || notifs[0].Type != "weather" {
+		t.Fatalf("esperava reenvio do alerta de chuva após 1 minuto, obteve %+v", notifs)
+	}
+
+	// 6. Dispensa permanentemente apenas a notificação (DELETE /api/notifications/{id})
+	delNotifReq := httptest.NewRequest(http.MethodDelete, "/api/notifications/"+notifs[0].ID, nil)
+	delNotifRec := httptest.NewRecorder()
+	h.ServeHTTP(delNotifRec, delNotifReq)
+	if delNotifRec.Code != http.StatusNoContent {
+		t.Fatalf("esperava 204 ao dispensar notificação, obteve %d: %s", delNotifRec.Code, delNotifRec.Body.String())
+	}
+
+	// Segunda chamada para o mesmo ID deve retornar 404
+	delAgainReq := httptest.NewRequest(http.MethodDelete, "/api/notifications/"+notifs[0].ID, nil)
+	delAgainRec := httptest.NewRecorder()
+	h.ServeHTTP(delAgainRec, delAgainReq)
+	if delAgainRec.Code != http.StatusNotFound {
+		t.Fatalf("esperava 404 para notificação já dispensada, obteve %d", delAgainRec.Code)
+	}
+
+	// 7. Confirma que o compromisso continua ativo na agenda e que o alerta de chuva não volta a tocar
+	appts := store.listAppointments()
+	if len(appts) != 1 || appts[0].ID != created.ID {
+		t.Fatalf("esperava compromisso preservado na agenda, obteve %+v", appts)
+	}
+	api.checkAppointments(context.Background(), now.Add(5*time.Minute))
+	if len(store.listNotifications()) != 0 {
+		t.Fatalf("alerta de chuva dispensado permanentemente não deveria reaparecer")
+	}
+}

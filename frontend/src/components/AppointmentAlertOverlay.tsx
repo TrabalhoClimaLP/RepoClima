@@ -6,6 +6,7 @@ import {
   MapPin,
   Navigation,
   Trash2,
+  X,
 } from "lucide-react";
 import type { Appointment, AppNotification } from "../types";
 
@@ -21,6 +22,7 @@ interface Props {
     notification: AppNotification,
     minutes: SnoozeMinutes,
   ) => void;
+  onDismissAlertOnly: (notification: AppNotification) => void;
   onDismissAndDelete: (
     appointment: Appointment,
     notification: AppNotification,
@@ -35,6 +37,7 @@ export function AppointmentAlertOverlay({
   busy = false,
   onRouteNow,
   onSnooze,
+  onDismissAlertOnly,
   onDismissAndDelete,
 }: Props) {
   const [selectedMinutes, setSelectedMinutes] = useState<SnoozeMinutes>(5);
@@ -93,18 +96,20 @@ export function AppointmentAlertOverlay({
         </div>
 
         <div className="appt-alert-actions">
-          {/* Botão 1: Traçar rota da posição atual (GPS do momento) */}
-          <button
-            type="button"
-            className="appt-alert-btn is-primary"
-            disabled={busy}
-            onClick={() => onRouteNow(appointment, notification)}
-          >
-            <Navigation size={16} />
-            <span>Traçar rota da minha posição atual</span>
-          </button>
+          {/* Botão de traçar rota aparece apenas no alerta de hora de sair */}
+          {isDeparture && (
+            <button
+              type="button"
+              className="appt-alert-btn is-primary"
+              disabled={busy}
+              onClick={() => onRouteNow(appointment, notification)}
+            >
+              <Navigation size={16} />
+              <span>Traçar rota da minha posição atual</span>
+            </button>
+          )}
 
-          {/* Botão 2: Adiar alerta (1, 2, 5 ou 10 min) */}
+          {/* Silenciar / Adiar temporariamente (ambos os tipos) */}
           {!showSnoozePicker ? (
             <button
               type="button"
@@ -113,7 +118,11 @@ export function AppointmentAlertOverlay({
               onClick={() => setShowSnoozePicker(true)}
             >
               <AlarmClock size={16} />
-              <span>Adiar alerta</span>
+              <span>
+                {isDeparture
+                  ? "Adiar alerta"
+                  : "Silenciar alerta temporariamente"}
+              </span>
             </button>
           ) : (
             <div className="appt-alert-snooze-box">
@@ -145,24 +154,39 @@ export function AppointmentAlertOverlay({
                 }}
               >
                 <AlarmClock size={15} />
-                <span>Confirmar adiamento ({selectedMinutes} min)</span>
+                <span>Confirmar ({selectedMinutes} min)</span>
               </button>
             </div>
           )}
 
-          {/* Botão 3: Dispensar e excluir compromisso */}
-          <button
-            type="button"
-            className="appt-alert-btn is-danger"
-            disabled={busy}
-            onClick={() => {
-              setShowSnoozePicker(false);
-              onDismissAndDelete(appointment, notification);
-            }}
-          >
-            <Trash2 size={16} />
-            <span>Dispensar e excluir compromisso</span>
-          </button>
+          {/* Ação permanente diferenciada por tipo de alerta */}
+          {isDeparture ? (
+            <button
+              type="button"
+              className="appt-alert-btn is-danger"
+              disabled={busy}
+              onClick={() => {
+                setShowSnoozePicker(false);
+                onDismissAndDelete(appointment, notification);
+              }}
+            >
+              <Trash2 size={16} />
+              <span>Dispensar e excluir compromisso</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="appt-alert-btn is-secondary"
+              disabled={busy}
+              onClick={() => {
+                setShowSnoozePicker(false);
+                onDismissAlertOnly(notification);
+              }}
+            >
+              <X size={16} />
+              <span>Dispensar alerta permanentemente</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

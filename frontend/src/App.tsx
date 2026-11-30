@@ -1605,9 +1605,18 @@ export default function App() {
           }}
           onSnooze={async (appt, notif, minutes: SnoozeMinutes) => {
             try {
-              await appointmentsState.snooze(appt.id, minutes);
+              await appointmentsState.snooze(appt.id, minutes, notif.type);
               setDismissedNotifIds((prev) => prev.filter((id) => id !== notif.id));
-              setToast(`Alerta adiado por ${minutes} min.`);
+              setToast(`Alerta silenciado por ${minutes} min.`);
+            } catch (e) {
+              setToast((e as Error).message);
+            }
+          }}
+          onDismissAlertOnly={async (notif) => {
+            try {
+              setDismissedNotifIds((prev) => [...prev, notif.id]);
+              await appointmentsState.dismissAlert(notif.id);
+              setToast("Alerta de chuva dispensado. Compromisso mantido.");
             } catch (e) {
               setToast((e as Error).message);
             }

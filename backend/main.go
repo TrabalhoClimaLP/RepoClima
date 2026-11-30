@@ -219,6 +219,7 @@ func (a *API) handler(webDir string) http.Handler {
 	mux.HandleFunc("POST /api/appointments/{id}/snooze", a.snoozeAppointment)
 	mux.HandleFunc("PATCH /api/appointments/{id}/origin", a.updateAppointmentOrigin)
 	mux.HandleFunc("GET /api/notifications", a.listNotifications)
+	mux.HandleFunc("DELETE /api/notifications/{id}", a.dismissNotification)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found", "Endpoint não encontrado.") })
 	files := http.FileServer(http.Dir(webDir))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

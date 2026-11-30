@@ -148,6 +148,7 @@ export const fetchNotifications = async (signal?: AbortSignal) => {
 export const snoozeAppointment = (
   id: string,
   minutes: 1 | 2 | 5 | 10,
+  type: "departure" | "weather" = "departure",
   signal?: AbortSignal,
 ) =>
   request<Appointment>(
@@ -155,10 +156,31 @@ export const snoozeAppointment = (
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ minutes }),
+      body: JSON.stringify({ minutes, type }),
       signal,
     },
   );
+
+export async function dismissNotification(
+  notifId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const timeout = AbortSignal.timeout(38_000);
+  const signalToUse = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetch(
+    `/api/notifications/${encodeURIComponent(notifId)}`,
+    {
+      method: "DELETE",
+      signal: signalToUse,
+    },
+  );
+  if (!response.ok && response.status !== 204) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(
+      body.error?.message ?? "Não foi possível dispensar o alerta.",
+    );
+  }
+}
 
 export const updateAppointmentOrigin = (
   id: string,

@@ -11,6 +11,7 @@ import {
   fetchAppointments,
   fetchNotifications,
   deleteAppointment,
+  dismissNotification,
   snoozeAppointment,
   updateAppointmentOrigin,
 } from "./api";
@@ -104,18 +105,42 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     [],
   );
 
-  const snooze = useCallback(async (id: string, minutes: SnoozeMinutes) => {
+  const snooze = useCallback(
+    async (
+      id: string,
+      minutes: SnoozeMinutes,
+      type: "departure" | "weather" = "departure",
+    ) => {
+      setBusy(true);
+      setError("");
+      try {
+        const updated = await snoozeAppointment(id, minutes, type);
+        setAppointments((prev) =>
+          prev.map((item) => (item.id === id ? updated : item)),
+        );
+        setNotifications((prev) =>
+          prev.filter(
+            (item) => !(item.appointment_id === id && item.type === type),
+          ),
+        );
+        return updated;
+      } catch (e) {
+        const msg = (e as Error).message;
+        setError(msg);
+        throw e;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const dismissAlert = useCallback(async (notifId: string) => {
     setBusy(true);
     setError("");
     try {
-      const updated = await snoozeAppointment(id, minutes);
-      setAppointments((prev) =>
-        prev.map((item) => (item.id === id ? updated : item)),
-      );
-      setNotifications((prev) =>
-        prev.filter((item) => item.appointment_id !== id),
-      );
-      return updated;
+      await dismissNotification(notifId);
+      setNotifications((prev) => prev.filter((item) => item.id !== notifId));
     } catch (e) {
       const msg = (e as Error).message;
       setError(msg);
@@ -171,6 +196,7 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     notifications,
     busy,
     error,
+    dismissAlert,
     setError,
     refresh,
     schedule,
