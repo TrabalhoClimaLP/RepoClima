@@ -18,15 +18,18 @@ import (
 // horário, indicador de evento ao ar livre e flags de notificação para evitar
 // alertas duplicados de partida ou de clima.
 type Appointment struct {
-	ID                string     `json:"id"`
-	Title             string     `json:"title"`
-	Origin            Coordinate `json:"origin"`
-	Destination       Coordinate `json:"destination"`
-	EventTime         time.Time  `json:"event_time"`
-	IsOutdoor         bool       `json:"is_outdoor"`
-	DepartureNotified bool       `json:"departure_notified"`
-	WeatherNotified   bool       `json:"weather_notified"`
-	CreatedAt         time.Time  `json:"created_at"`
+	ID                string      `json:"id"`
+	Title             string      `json:"title"`
+	Origin            *Coordinate `json:"origin,omitempty"`
+	OriginLabel       string      `json:"origin_label,omitempty"`
+	Destination       Coordinate  `json:"destination"`
+	DestinationLabel  string      `json:"destination_label"`
+	EventTime         time.Time   `json:"event_time"`
+	IsOutdoor         bool        `json:"is_outdoor"`
+	DepartureNotified bool        `json:"departure_notified"`
+	WeatherNotified   bool        `json:"weather_notified"`
+	SnoozeUntil       *time.Time  `json:"snooze_until,omitempty"`
+	CreatedAt         time.Time   `json:"created_at"`
 }
 
 // Notification representa um alerta gerado para um compromisso específico,
@@ -201,23 +204,81 @@ func (s *AppointmentStore) deleteAppointment(id string) (bool, error) {
 	return true, nil
 }
 
+// snoozeAppointment adia o alerta de partida de um compromisso pelo número de minutos
+// informado e limpa notificações anteriores vinculadas a ele.
+func (s *AppointmentStore) snoozeAppointment(id string, minutes int) (Appointment, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.appointments {
+		if s.appointments[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return Appointment{}, false, nil
+	}
+
+	prevAppt := s.appointments[idx]
+	prevNotifs := append([]Notification(nil), s.notifications...)
+
+	until := time.Now().UTC().Add(time.Duration(minutes) * time.Minute)
+	s.appointments[idx].SnoozeUntil = &until
+	s.appointments[idx].DepartureNotified = true
+
+	filtered := s.notifications[:0]
+	for _, n := range s.notifications {
+		if n.AppointmentID != id {
+			filtered = append(filtered, n)
+		}
+	}
+	s.notifications = filtered
+
+	if err := s.saveLocked(); err != nil {
+		s.appointments[idx] = prevAppt
+		s.notifications = prevNotifs
+		return Appointment{}, false, err
+	}
+	return s.appointments[idx], true, nil
+}
+
 // upcomingAppointments retorna cópias dos compromissos ativos dentro da janela informada
-// que ainda possuem alguma notificação pendente.
+// que ainda possuem alguma notificação pendente e não estão em período de soneca.
 func (s *AppointmentStore) upcomingAppointments(now time.Time, window time.Duration) []Appointment {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	limit := now.Add(window)
+	dirty := false
 	var due []Appointment
-	for _, appt := range s.appointments {
+
+	for i := range s.appointments {
+		appt := &s.appointments[i]
+
+		// Se o alerta foi adiado (snooze), aguarda até SnoozeUntil expirar.
+		if appt.SnoozeUntil != nil {
+			if now.Before(*appt.SnoozeUntil) {
+				continue
+			}
+			appt.SnoozeUntil = nil
+			appt.DepartureNotified = false
+			dirty = true
+		}
+
 		if appt.EventTime.Before(now) || appt.EventTime.After(limit) {
 			continue
 		}
 		needsDeparture := !appt.DepartureNotified
 		needsWeather := appt.IsOutdoor && !appt.WeatherNotified
 		if needsDeparture || needsWeather {
-			due = append(due, appt)
+			due = append(due, *appt)
 		}
+	}
+
+	if dirty {
+		_ = s.saveLocked()
 	}
 	return due
 }
@@ -294,11 +355,13 @@ func (s *AppointmentStore) listNotifications() []Notification {
 
 // CreateAppointmentRequest define o payload esperado em POST /api/appointments.
 type CreateAppointmentRequest struct {
-	Title       string      `json:"title"`
-	Origin      *Coordinate `json:"origin"`
-	Destination *Coordinate `json:"destination"`
-	EventTime   time.Time   `json:"event_time"`
-	IsOutdoor   bool        `json:"is_outdoor"`
+	Title            string      `json:"title"`
+	Origin           *Coordinate `json:"origin"`
+	OriginLabel      string      `json:"origin_label"`
+	Destination      *Coordinate `json:"destination"`
+	DestinationLabel string      `json:"destination_label"`
+	EventTime        time.Time   `json:"event_time"`
+	IsOutdoor        bool        `json:"is_outdoor"`
 }
 
 // createAppointment valida os dados recebidos e cadastra um novo compromisso.
@@ -313,8 +376,12 @@ func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_title", "Informe um título entre 2 e 120 caracteres.")
 		return
 	}
-	if req.Origin == nil || !req.Origin.valid() || req.Destination == nil || !req.Destination.valid() {
-		fail(w, 400, "invalid_coordinates", "Informe origin e destination válidos.")
+	if req.Destination == nil || !req.Destination.valid() {
+		fail(w, 400, "invalid_coordinates", "Informe um destino válido.")
+		return
+	}
+	if req.Origin != nil && !req.Origin.valid() {
+		fail(w, 400, "invalid_coordinates", "O ponto de saída informado é inválido.")
 		return
 	}
 	if req.EventTime.IsZero() || !req.EventTime.After(time.Now()) {
@@ -323,11 +390,13 @@ func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := a.appointments.addAppointment(Appointment{
-		Title:       title,
-		Origin:      *req.Origin,
-		Destination: *req.Destination,
-		EventTime:   req.EventTime.UTC(),
-		IsOutdoor:   req.IsOutdoor,
+		Title:            title,
+		Origin:           req.Origin,
+		OriginLabel:      strings.TrimSpace(req.OriginLabel),
+		Destination:      *req.Destination,
+		DestinationLabel: strings.TrimSpace(req.DestinationLabel),
+		EventTime:        req.EventTime.UTC(),
+		IsOutdoor:        req.IsOutdoor,
 	})
 	if err != nil {
 		fail(w, 500, "storage_unavailable", "Não foi possível salvar o compromisso.")
@@ -335,6 +404,43 @@ func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
 	}
 
 	respond(w, 201, created)
+}
+
+// SnoozeAppointmentRequest define o payload esperado em POST /api/appointments/{id}/snooze.
+type SnoozeAppointmentRequest struct {
+	Minutes int `json:"minutes"`
+}
+
+// snoozeAppointment adia o alerta de um compromisso por 1, 2, 5 ou 10 minutos.
+func (a *API) snoozeAppointment(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		fail(w, 400, "invalid_id", "Informe o identificador do compromisso.")
+		return
+	}
+
+	var req SnoozeAppointmentRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	switch req.Minutes {
+	case 1, 2, 5, 10:
+	default:
+		fail(w, 400, "invalid_snooze_minutes", "O adiamento deve ser de 1, 2, 5 ou 10 minutos.")
+		return
+	}
+
+	updated, found, err := a.appointments.snoozeAppointment(id, req.Minutes)
+	if err != nil {
+		fail(w, 500, "storage_unavailable", "Não foi possível adiar o alerta.")
+		return
+	}
+	if !found {
+		fail(w, 404, "not_found", "Compromisso não encontrado.")
+		return
+	}
+
+	respond(w, 200, updated)
 }
 
 // listAppointments responde com a lista de compromissos cadastrados.
@@ -437,14 +543,14 @@ func (a *API) checkAppointments(ctx context.Context, now time.Time) {
 func (a *API) evaluateAppointment(ctx context.Context, appt Appointment, now time.Time) {
 	var wg sync.WaitGroup
 
-	if !appt.DepartureNotified {
+	if !appt.DepartureNotified && appt.Origin != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			checkCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 
-			route, err := a.route(checkCtx, []Coordinate{appt.Origin, appt.Destination})
+			route, err := a.route(checkCtx, []Coordinate{*appt.Origin, appt.Destination})
 			if err != nil {
 				return
 			}

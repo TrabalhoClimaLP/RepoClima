@@ -118,7 +118,7 @@ func TestAppointmentWorkerPoolAlertsAndDeduplication(t *testing.T) {
 	// o horário ideal de saída já foi ultrapassado e o worker deve disparar o alerta imediatamente.
 	appt, err := a.appointments.addAppointment(Appointment{
 		Title:       "Futebol no Parque",
-		Origin:      Coordinate{Lat: -15.79, Lon: -47.88},
+		Origin:      &Coordinate{Lat: -15.79, Lon: -47.88},
 		Destination: Coordinate{Lat: -15.80, Lon: -47.90},
 		EventTime:   now.Add(35 * time.Minute),
 		IsOutdoor:   true,
@@ -155,7 +155,7 @@ func TestDeleteAppointmentRemovesNotificationsAndPersists(t *testing.T) {
 
 	appt, err := a.appointments.addAppointment(Appointment{
 		Title:       "Compromisso Temporário",
-		Origin:      Coordinate{Lat: -15.79, Lon: -47.88},
+		Origin:      &Coordinate{Lat: -15.79, Lon: -47.88},
 		Destination: Coordinate{Lat: -15.80, Lon: -47.90},
 		EventTime:   time.Now().Add(1 * time.Hour).UTC(),
 		IsOutdoor:   true,
@@ -260,4 +260,102 @@ func TestRainAlertUsesForecastAtEventTime(t *testing.T) {
 			t.Fatalf("esperava Raining=false no horario do compromisso (%s), mas obteve true (condition=%q)", eventStr, got.Condition)
 		}
 	})
+}
+
+func TestAppointmentCustomOriginAndSnooze(t *testing.T) {
+	osrmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": "Ok",
+			"routes": []map[string]any{
+				{
+					"distance": 5000.0,
+					"duration": 600.0,
+					"geometry": map[string]any{
+						"type":        "LineString",
+						"coordinates": [][]float64{{-47.88, -15.79}, {-47.92, -15.81}},
+					},
+					"legs": []any{},
+				},
+			},
+		})
+	}))
+	defer osrmSrv.Close()
+
+	api := newAPI()
+	api.osrmURL = osrmSrv.URL
+	store, err := newAppointmentStore(filepath.Join(t.TempDir(), "appointments.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.appointments = store
+	h := api.handler("")
+
+	// 1. Cria compromisso com ponto de saída personalizado
+	eventTime := time.Now().UTC().Add(15 * time.Minute)
+	payload := fmt.Sprintf(`{
+		"title": "Consulta Médica",
+		"origin": {"lat": -15.7938, "lon": -47.8827},
+		"origin_label": "Biblioteca Central UnB",
+		"destination": {"lat": -15.8100, "lon": -47.9200},
+		"destination_label": "Hospital Santa Lúcia",
+		"event_time": %q,
+		"is_outdoor": false
+	}`, eventTime.Format(time.RFC3339))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/appointments", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("esperava 201, obteve %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var created Appointment
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.OriginLabel != "Biblioteca Central UnB" || created.DestinationLabel != "Hospital Santa Lúcia" {
+		t.Fatalf("rótulos não preservados: %+v", created)
+	}
+
+	// 2. Dispara o alerta inicial de saída
+	now := time.Now().UTC()
+	api.checkAppointments(context.Background(), now)
+	if len(store.listNotifications()) != 1 {
+		t.Fatalf("esperava 1 notificação inicial, obteve %d", len(store.listNotifications()))
+	}
+
+	// 3. Rejeita minuto inválido (ex.: 3 min)
+	badSnooze := httptest.NewRequest(http.MethodPost, "/api/appointments/"+created.ID+"/snooze", strings.NewReader(`{"minutes":3}`))
+	badSnooze.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badSnooze)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("esperava 400 para 3 min, obteve %d", badRec.Code)
+	}
+
+	// 4. Adia por 2 minutos
+	snoozeReq := httptest.NewRequest(http.MethodPost, "/api/appointments/"+created.ID+"/snooze", strings.NewReader(`{"minutes":2}`))
+	snoozeReq.Header.Set("Content-Type", "application/json")
+	snoozeRec := httptest.NewRecorder()
+	h.ServeHTTP(snoozeRec, snoozeReq)
+	if snoozeRec.Code != http.StatusOK {
+		t.Fatalf("esperava 200 no snooze, obteve %d: %s", snoozeRec.Code, snoozeRec.Body.String())
+	}
+	if len(store.listNotifications()) != 0 {
+		t.Fatalf("esperava notificações antigas limpas durante soneca")
+	}
+
+	// 5. Antes de vencer os 2 minutos, não dispara novo alerta
+	api.checkAppointments(context.Background(), now.Add(1*time.Minute))
+	if len(store.listNotifications()) != 0 {
+		t.Fatalf("não deveria disparar alerta antes de vencer o snooze")
+	}
+
+	// 6. Após vencer os 2 minutos, dispara novamente
+	api.checkAppointments(context.Background(), now.Add(3*time.Minute))
+	if len(store.listNotifications()) != 1 {
+		t.Fatalf("esperava novo alerta após expirar snooze, obteve %d", len(store.listNotifications()))
+	}
 }
