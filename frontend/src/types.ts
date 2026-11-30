@@ -2,47 +2,27 @@ export interface Coordinate {
   lat: number;
   lon: number;
 }
-export type PlaceStatus =
-  | "ABERTO_24H"
-  | "VIÁVEL"
-  | "FECHANDO_EM_BREVE"
-  | "FECHADO"
-  | "DESCONHECIDO";
 export interface Place {
-  id?: string;
   name: string;
   address: string;
   position: Coordinate;
-  duration_s?: number;
-  status?: PlaceStatus;
-}
-export interface DayHours {
-  day: string;
-  closed: boolean;
-  hours: string[];
-}
-export interface PlaceDetails {
-  id: string;
-  name: string;
-  address: string;
-  position: Coordinate;
-  opening_hours: string;
-  schedule: DayHours[];
-  status: PlaceStatus;
-  phone?: string;
-  website?: string;
 }
 export interface WeatherData {
   temperature_c: number;
   code: number;
   condition: string;
   precipitation_mm: number;
+  // Chuva ativa segundo o backend: precipitação medida no intervalo.
+  raining: boolean;
   interval_s: number;
   visibility_m: number | null;
   visibility_at: string | null;
   is_day: boolean;
   at: string;
   source: string;
+  // Fontes que opinaram sobre a chuva e o resultado do consenso do backend.
+  rain_sources?: string[];
+  rain_consensus?: "agree" | "disagree" | "single";
 }
 export interface WeatherSample {
   position: Coordinate;

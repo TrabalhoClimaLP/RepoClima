@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -40,6 +42,7 @@ type RouteRequest struct {
 	Destination *Coordinate  `json:"destination"`
 	Points      []Coordinate `json:"points,omitempty"`
 	Samples     int          `json:"samples,omitempty"`
+	AvoidRain   bool         `json:"avoid_rain,omitempty"`
 }
 
 // GeoJSON uses [longitude, latitude], while the API's named coordinates use lat/lon.
@@ -77,12 +80,16 @@ type WeatherData struct {
 	Code            int        `json:"code"`
 	Condition       string     `json:"condition"`
 	PrecipitationMM float64    `json:"precipitation_mm"`
+	Raining         bool       `json:"raining"`
 	IntervalS       int        `json:"interval_s"`
 	VisibilityM     *float64   `json:"visibility_m"`
 	VisibilityAt    *time.Time `json:"visibility_at"`
 	IsDay           bool       `json:"is_day"`
 	At              time.Time  `json:"at"`
 	Source          string     `json:"source"`
+	// Fontes que opinaram sobre a chuva e o resultado: agree, disagree ou single.
+	RainSources   []string `json:"rain_sources"`
+	RainConsensus string   `json:"rain_consensus"`
 }
 type WeatherSample struct {
 	Position  Coordinate   `json:"position"`
@@ -91,11 +98,12 @@ type WeatherSample struct {
 	Error     string       `json:"error,omitempty"`
 }
 type RouteResponse struct {
-	Route       Route           `json:"route"`
-	Weather     []WeatherSample `json:"weather"`
-	Partial     bool            `json:"partial"`
-	GeneratedAt time.Time       `json:"generated_at"`
-	Traffic     *TrafficReport  `json:"traffic,omitempty"`
+	Route          Route           `json:"route"`
+	Weather        []WeatherSample `json:"weather"`
+	Partial        bool            `json:"partial"`
+	GeneratedAt    time.Time       `json:"generated_at"`
+	Traffic        *TrafficReport  `json:"traffic,omitempty"`
+	RouteSelection *RouteSelection `json:"route_selection,omitempty"`
 }
 type Place struct {
 	ID           string     `json:"id"`
@@ -127,6 +135,7 @@ type placeCacheEntry struct {
 }
 
 type API struct {
+	suggestions                                 *placeSuggestions
 	traffic                                     *TrafficClient
 	http                                        *http.Client
 	osrmURL, weatherURL, geocodingURL, radarURL string
@@ -134,20 +143,28 @@ type API struct {
 	slots                                       chan struct{} // Global cap, including requests from multiple users.
 	weatherMu                                   sync.Mutex
 	weatherCache                                map[string]weatherCacheEntry
+	metURL                                      string
+	metCache                                    map[string]metForecast
+	metPending                                  map[string]chan struct{}
+	weatherTimeout                              time.Duration
 	searchMu                                    sync.Mutex
 	nextSearch                                  time.Time
 	placesCache                                 map[string]placeCacheEntry
 	radarMu                                     sync.Mutex
 	radarCache                                  *Radar
 	radarExpires                                time.Time
+	now                                         func() time.Time
 }
 
 func newAPI() *API {
 	a := &API{
-		http: &http.Client{Timeout: 10 * time.Second}, workers: 4, slots: make(chan struct{}, 8),
+		suggestions: newPlaceSuggestions(),
+		http:        &http.Client{Timeout: 10 * time.Second}, workers: 4, slots: make(chan struct{}, 8),
 		osrmURL: env("OSRM_URL", "https://router.project-osrm.org"), weatherURL: env("WEATHER_URL", "https://api.open-meteo.com"),
 		geocodingURL: env("GEOCODING_URL", "https://nominatim.openstreetmap.org"), radarURL: env("RADAR_URL", "https://api.rainviewer.com/public/weather-maps.json"),
 		weatherCache: make(map[string]weatherCacheEntry), placesCache: make(map[string]placeCacheEntry),
+		metURL: env("MET_URL", "https://api.met.no"), metCache: make(map[string]metForecast), metPending: make(map[string]chan struct{}),
+		weatherTimeout: 8 * time.Second,
 	}
 	a.traffic = newTrafficClient(a)
 	return a
@@ -187,6 +204,7 @@ func (a *API) handler(webDir string) http.Handler {
 	mux.HandleFunc("POST /api/route-weather", a.routeWeather)
 	mux.HandleFunc("GET /api/places", a.places)
 	mux.HandleFunc("GET /api/places/{id}", a.placeDetails)
+	mux.HandleFunc("GET /api/places/suggest", a.suggestPlaces)
 	mux.HandleFunc("GET /api/weather", a.currentWeather)
 	mux.HandleFunc("POST /api/weather/route", a.refreshRouteWeather)
 	mux.HandleFunc("GET /api/radar", a.radar)
@@ -327,7 +345,7 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_coordinates", err.Error())
 		return
 	}
-	route, err := a.route(r.Context(), points)
+	candidates, err := a.routeCandidates(r.Context(), points, request.AvoidRain)
 	if err != nil {
 		if r.Context().Err() != nil {
 			fail(w, 504, "timeout", "O cálculo demorou demais. Tente novamente.")
@@ -336,64 +354,91 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if !inDF(points[len(points)-1]) { // destino precisa estar no DF
-		fail(w, 400, "outside_df", "O destino precisa estar dentro do Distrito Federal.")
-		return
-	}
-	samples := spacedRouteSamples(route.Geometry.Coordinates, route.DistanceM)
-	if request.Samples > len(samples) {
-		samples = sampleRoute(route.Geometry.Coordinates, request.Samples)
-	}
-	trafficPoints := make([]TrafficInput, 0, 6)
-	for _, point := range sampleRoute(route.Geometry.Coordinates, min(6, len(samples))) {
-		trafficPoints = append(trafficPoints, TrafficInput{Position: point.Position, DistanceM: point.DistanceM})
-	}
+
+	var route Route
+	var weather []WeatherSample
+	var selection *RouteSelection
 	var traffic TrafficReport
 	var trafficWork sync.WaitGroup
-	trafficWork.Add(1)
-	go func() { defer trafficWork.Done(); traffic = a.traffic.report(r.Context(), trafficPoints) }()
-	result := RouteResponse{Route: route, Weather: a.weatherPool(r.Context(), samples), GeneratedAt: time.Now().UTC()}
-	trafficWork.Wait()
-	result.Traffic = &traffic
+
+	if request.AvoidRain && len(candidates) > 1 {
+		// Com filtro climático ativo, escolhe primeiro a rota vencedora e só então consulta o tráfego dela.
+		route, weather, selection = a.evaluateRouteAlternatives(r.Context(), candidates, request.Samples, true)
+		trafficPoints := make([]TrafficInput, 0, 6)
+		for _, point := range sampleRoute(route.Geometry.Coordinates, min(6, len(weather))) {
+			trafficPoints = append(trafficPoints, TrafficInput{Position: point.Position, DistanceM: point.DistanceM})
+		}
+		traffic = a.traffic.report(r.Context(), trafficPoints)
+	} else {
+		route = candidates[0]
+		samples := routeSamples(route, request.Samples)
+		trafficPoints := make([]TrafficInput, 0, 6)
+		for _, point := range sampleRoute(route.Geometry.Coordinates, min(6, len(samples))) {
+			trafficPoints = append(trafficPoints, TrafficInput{Position: point.Position, DistanceM: point.DistanceM})
+		}
+		trafficWork.Add(1)
+		go func() { defer trafficWork.Done(); traffic = a.traffic.report(r.Context(), trafficPoints) }()
+		route, weather, selection = a.evaluateRouteAlternatives(r.Context(), candidates[:1], request.Samples, request.AvoidRain)
+		trafficWork.Wait()
+	}
+
+	result := RouteResponse{
+		Route:          route,
+		Weather:        weather,
+		GeneratedAt:    time.Now().UTC(),
+		Traffic:        &traffic,
+		RouteSelection: selection,
+	}
 	for _, sample := range result.Weather {
 		if sample.Weather == nil {
 			result.Partial = true
 		}
 	}
-	// A valid route survives weather-provider failures; missing cells stay explicit.
 	if r.Context().Err() != nil {
 		fail(w, 504, "timeout", "A consulta demorou demais. Tente novamente.")
 		return
 	}
 	respond(w, 200, result)
 }
+
 func (a *API) route(ctx context.Context, points []Coordinate) (Route, error) {
+	routes, err := a.routeCandidates(ctx, points, false)
+	if err != nil {
+		return Route{}, err
+	}
+	return routes[0], nil
+}
+
+func (a *API) routeCandidates(ctx context.Context, points []Coordinate, alternatives bool) ([]Route, error) {
 	access, nearestErr := a.nearestRoad(ctx, points[0])
 	if nearestErr != nil {
 		access = RoadAccess{Requested: points[0], RoadPosition: points[0]}
 	}
 	snapped := append([]Coordinate(nil), points...)
 	snapped[0] = access.RoadPosition
-	route, err := a.routeGeometry(ctx, snapped)
+	routes, err := a.routeGeometry(ctx, snapped, alternatives)
 	// The geometrically closest segment may belong to an isolated/private road.
 	// Retry normal OSRM snapping so it can select a connected drivable entrance.
 	if err != nil && nearestErr == nil && access.DistanceM > 5 && ctx.Err() == nil {
-		route, err = a.routeGeometry(ctx, points)
+		routes, err = a.routeGeometry(ctx, points, alternatives)
 		access.Name = ""
 	}
 	if err != nil {
-		return Route{}, err
+		return nil, err
 	}
-	access.RoadPosition = Coordinate{Lat: route.Geometry.Coordinates[0][1], Lon: route.Geometry.Coordinates[0][0]}
-	access.DistanceM = distance(access.Requested, access.RoadPosition)
-	if access.Name == "" && len(route.Steps) > 0 {
-		access.Name = route.Steps[0].Road
+	for i := range routes {
+		routeAccess := access
+		routeAccess.RoadPosition = Coordinate{Lat: routes[i].Geometry.Coordinates[0][1], Lon: routes[i].Geometry.Coordinates[0][0]}
+		routeAccess.DistanceM = distance(routeAccess.Requested, routeAccess.RoadPosition)
+		if routeAccess.Name == "" && len(routes[i].Steps) > 0 {
+			routeAccess.Name = routes[i].Steps[0].Road
+		}
+		routes[i].OriginAccess = &routeAccess
 	}
-	route.OriginAccess = &access
-	return route, nil
+	return routes, nil
 }
 
-func (a *API) routeGeometry(ctx context.Context, points []Coordinate) (Route, error) {
+func (a *API) routeGeometry(ctx context.Context, points []Coordinate, alternatives bool) ([]Route, error) {
 	parts := make([]string, len(points))
 	for i, p := range points {
 		parts[i] = fmt.Sprintf("%.6f,%.6f", p.Lon, p.Lat)
@@ -402,60 +447,52 @@ func (a *API) routeGeometry(ctx context.Context, points []Coordinate) (Route, er
 	for i := range radii {
 		radii[i] = "unlimited"
 	}
-	query := url.Values{"overview": {"full"}, "geometries": {"geojson"}, "steps": {"true"}, "snapping": {"default"}, "radiuses": {strings.Join(radii, ";")}}
+	query := url.Values{
+		"overview":   {"full"},
+		"geometries": {"geojson"},
+		"steps":      {"true"},
+		"snapping":   {"default"},
+		"radiuses":   {strings.Join(radii, ";")},
+	}
+	if alternatives {
+		query.Set("alternatives", "true")
+	}
 	address := strings.TrimRight(a.osrmURL, "/") + "/route/v1/driving/" + strings.Join(parts, ";") + "?" + query.Encode()
 	var body struct {
-		Code   string `json:"code"`
-		Routes []struct {
-			Geometry Geometry `json:"geometry"`
-			Distance float64  `json:"distance"`
-			Duration float64  `json:"duration"`
-			Legs     []struct {
-				Steps []struct {
-					Name     string  `json:"name"`
-					Distance float64 `json:"distance"`
-					Duration float64 `json:"duration"`
-					Maneuver struct {
-						Location []float64 `json:"location"`
-						Type     string    `json:"type"`
-						Modifier string    `json:"modifier"`
-						Exit     int       `json:"exit"`
-					} `json:"maneuver"`
-				} `json:"steps"`
-			} `json:"legs"`
-		} `json:"routes"`
+		Code   string             `json:"code"`
+		Routes []osrmRoutePayload `json:"routes"`
 	}
 	if err := a.get(ctx, address, &body); err != nil {
-		return Route{}, err
+		return nil, err
 	}
 	if body.Code != "Ok" || len(body.Routes) == 0 {
-		return Route{}, errors.New("no route")
+		return nil, errors.New("no route")
 	}
-	first := body.Routes[0]
-	if first.Distance <= 0 || first.Duration <= 0 || first.Duration > 365*86400 || first.Geometry.Type != "LineString" || len(first.Geometry.Coordinates) < 2 {
-		return Route{}, errors.New("incomplete route")
+	limit := len(body.Routes)
+	if !alternatives {
+		limit = 1
+	} else if limit > maxAlternativeRoutes {
+		limit = maxAlternativeRoutes
 	}
-	for _, pair := range first.Geometry.Coordinates {
-		if len(pair) != 2 || !(Coordinate{Lat: pair[1], Lon: pair[0]}).valid() {
-			return Route{}, errors.New("invalid geometry")
-		}
-	}
-	route := Route{Geometry: first.Geometry, DistanceM: first.Distance, DurationS: first.Duration, Steps: []Maneuver{}}
-	along := 0.0
-	for _, leg := range first.Legs {
-		for _, step := range leg.Steps {
-			if len(step.Maneuver.Location) != 2 {
-				return Route{}, errors.New("invalid maneuver")
+	routes := make([]Route, 0, limit)
+	var firstErr error
+	for _, raw := range body.Routes[:limit] {
+		parsed, err := parseOSRMRoute(raw)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
 			}
-			p := Coordinate{Lat: step.Maneuver.Location[1], Lon: step.Maneuver.Location[0]}
-			if !p.valid() {
-				return Route{}, errors.New("invalid maneuver position")
-			}
-			route.Steps = append(route.Steps, Maneuver{Position: p, Type: step.Maneuver.Type, Modifier: step.Maneuver.Modifier, Exit: step.Maneuver.Exit, Road: step.Name, DistanceM: step.Distance, DurationS: step.Duration, AlongM: along})
-			along += step.Distance
+			continue
 		}
+		routes = append(routes, parsed)
 	}
-	return route, nil
+	if len(routes) == 0 {
+		if firstErr != nil {
+			return nil, firstErr
+		}
+		return nil, errors.New("incomplete route")
+	}
+	return routes, nil
 }
 
 func (a *API) nearestRoad(ctx context.Context, position Coordinate) (RoadAccess, error) {
@@ -482,8 +519,26 @@ func (a *API) nearestRoad(ctx context.Context, position Coordinate) (RoadAccess,
 	return RoadAccess{Requested: position, RoadPosition: point, DistanceM: distance(position, point), Name: body.Waypoints[0].Name}, nil
 }
 
-func condition(code int) string {
+// Contrato de chuva (issue #25): chuva ativa exige precipitação medida no
+// intervalo do provedor. O código WMO sozinho nunca indica chuva, e neve não
+// conta como chuva. 0,1 mm é a resolução da Open-Meteo.
+const rainThresholdMM = 0.1
+
+func snowCode(code int) bool { return code >= 71 && code <= 77 || code == 85 || code == 86 }
+func isRaining(code int, precipitationMM float64) bool {
+	return precipitationMM >= rainThresholdMM && !snowCode(code)
+}
+
+// O texto acompanha o campo raining: um código de chuva sem precipitação no
+// intervalo aparece como "Nublado", e precipitação com código seco, como "Chuva".
+func condition(code int, raining bool) string {
 	switch {
+	case code >= 95:
+		return "Trovoadas"
+	case snowCode(code):
+		return "Neve"
+	case raining:
+		return "Chuva"
 	case code == 0:
 		return "Céu limpo"
 	case code <= 2:
@@ -492,12 +547,8 @@ func condition(code int) string {
 		return "Nublado"
 	case code == 45 || code == 48:
 		return "Nevoeiro"
-	case code >= 95:
-		return "Trovoadas"
-	case code >= 71 && code <= 77 || code == 85 || code == 86:
-		return "Neve"
 	case code >= 51 && code <= 67 || code >= 80 && code <= 82:
-		return "Chuva"
+		return "Nublado"
 	default:
 		return "Condição variável"
 	}
@@ -827,6 +878,20 @@ func (a *API) enrichViability(ctx context.Context, origin Coordinate, places []P
 		}
 		out[i].Status = statusFuncionamento(out[i].OpeningHours, agora, desloc)
 	}
+	// Ordena do mais próximo para o mais distante.
+	todosComTempo := true
+	for _, pl := range out {
+		if pl.DurationS == nil {
+			todosComTempo = false
+			break
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Place) int {
+		if todosComTempo {
+			return cmp.Compare(*a.DurationS, *b.DurationS)
+		}
+		return cmp.Compare(distance(origin, a.Position), distance(origin, b.Position))
+	})
 	return out
 }
 
@@ -898,6 +963,7 @@ func (a *API) lookupPlaces(ctx context.Context, q, key string) ([]Place, *places
 	return places, nil
 }
 
+// Nominatim requests are explicit submissions, serialized at <=1 request/second.
 func (a *API) places(w http.ResponseWriter, r *http.Request) {
 	p, err := queryCoordinate(r)
 	if err != nil {
@@ -911,12 +977,53 @@ func (a *API) places(w http.ResponseWriter, r *http.Request) {
 	}
 	q = normalizeDFAddress(q) // #28
 	key := fmt.Sprintf("%s|%.2f|%.2f", strings.ToLower(q), p.Lat, p.Lon)
-	found, perr := a.lookupPlaces(r.Context(), q, key)
-	if perr != nil {
-		fail(w, perr.status, perr.code, perr.message)
+	a.searchMu.Lock()
+	defer a.searchMu.Unlock()
+	if cached, ok := a.placesCache[key]; ok && time.Now().Before(cached.expires) {
+		respond(w, 200, cached.places)
 		return
 	}
-	respond(w, 200, a.enrichViability(r.Context(), p, found)) // #30
+	if wait := time.Until(a.nextSearch); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			fail(w, 504, "timeout", "Busca cancelada.")
+			return
+		}
+	}
+	a.nextSearch = time.Now().Add(1100 * time.Millisecond)
+	query := url.Values{"q": {q}, "format": {"jsonv2"}, "limit": {"6"}, "accept-language": {"pt-BR"}, "viewbox": {fmt.Sprintf("%f,%f,%f,%f", max(-180, p.Lon-.3), min(85, p.Lat+.3), min(180, p.Lon+.3), max(-85, p.Lat-.3))}, "bounded": {"0"}}
+	var values []struct {
+		Name    string `json:"name"`
+		Display string `json:"display_name"`
+		Lat     string `json:"lat"`
+		Lon     string `json:"lon"`
+	}
+	if err := a.get(r.Context(), strings.TrimRight(a.geocodingURL, "/")+"/search?"+query.Encode(), &values); err != nil {
+		fail(w, 502, "search_unavailable", "Não foi possível buscar lugares. Tente novamente.")
+		return
+	}
+	places := make([]Place, 0, len(values))
+	for _, v := range values {
+		lat, e1 := strconv.ParseFloat(v.Lat, 64)
+		lon, e2 := strconv.ParseFloat(v.Lon, 64)
+		position := Coordinate{lat, lon}
+		if e1 != nil || e2 != nil || !position.valid() {
+			continue
+		}
+		name := v.Name
+		if name == "" {
+			name, _, _ = strings.Cut(v.Display, ",")
+		}
+		places = append(places, Place{name, v.Display, position})
+	}
+	if len(a.placesCache) > 200 {
+		clear(a.placesCache)
+	}
+	a.placesCache[key] = placeCacheEntry{places, time.Now().Add(10 * time.Minute)}
+	respond(w, 200, places)
 }
 
 // ---------- #31: detalhes sob demanda (2ª instância) ----------

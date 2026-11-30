@@ -7,7 +7,6 @@ import type {
   TrafficReport,
   TrafficStatus,
   TrafficInput,
-  PlaceDetails,
 } from "../types";
 
 export async function request<T>(
@@ -64,6 +63,16 @@ export const fetchWeather = (position: Coordinate, signal?: AbortSignal) =>
   request<WeatherData>(`/api/weather?lat=${position.lat}&lon=${position.lon}`, {
     signal,
   });
+export const suggestPlaces = (
+  query: string,
+  center: Coordinate,
+  signal?: AbortSignal,
+  explicit = false,
+) =>
+  request<Place[]>(
+    `/api/places/suggest?${new URLSearchParams({ q: query, lat: String(center.lat), lon: String(center.lon), ...(explicit ? { mode: "search" } : {}) })}`,
+    { signal },
+  );
 export const fetchRadar = (signal?: AbortSignal) =>
   request<Radar>("/api/radar", { signal });
 
@@ -79,5 +88,3 @@ export const fetchRouteTraffic = (
     body: JSON.stringify({ samples }),
     signal,
   });
-export const fetchPlaceDetails = (id: string, signal?: AbortSignal) =>
-  request<PlaceDetails>(`/api/places/${encodeURIComponent(id)}`, { signal });

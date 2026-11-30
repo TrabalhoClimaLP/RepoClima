@@ -13,7 +13,6 @@ import type {
   RadarFrame,
   Screen,
   TrafficReport,
-  Coordinate,
   WeatherSample,
 } from "../types";
 import {
@@ -23,7 +22,9 @@ import {
 } from "../lib/mapPresentation";
 import { distance, formatDistance, formatTime } from "../lib/navigation";
 import { RainAtmosphere } from "./RainAtmosphere";
+import { rainState } from "../lib/rain";
 import { freshTrafficSample } from "../lib/traffic";
+import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
 
@@ -35,12 +36,14 @@ interface Props {
   position: GPSPosition | null;
   journey: Journey | null;
   weatherPoints: WeatherSample[];
-  onViewChange: (center: Coordinate) => void;
+  initialView: MapView;
+  onViewChange: (view: MapView) => void;
   destination: Place | null;
   screen: Screen;
   radarHost: string;
   radarFrame: RadarFrame | null;
   radarVisible: boolean;
+  radarLive: boolean;
   radarOpacity: number;
   trafficConfigured: boolean;
   trafficVisible: boolean;
@@ -48,7 +51,6 @@ interface Props {
   trafficReport: TrafficReport | null;
   onTrafficError: () => void;
   onChoosePoint: (place: Place) => void;
-  onDestinationClick: () => void;
   picking: boolean;
   onMapReady: () => void;
   onError: (message: string) => void;
@@ -79,7 +81,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
     const [reducedMotion, setReducedMotion] = useState(
       () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
     );
-    const moveToPerson = (duration: number) => {
+    const moveToPerson = (duration: number, fly = false) => {
       const { position: p, screen, journey } = latest.current;
       const m = map.current;
       if (!m || !p) return;
@@ -92,7 +94,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       const dashboard =
         host?.querySelector(".driving-sheet")?.getBoundingClientRect().height ??
         230;
-      m.easeTo({
+      const options: Parameters<mapboxgl.Map["flyTo"]>[0] = {
         center: [p.lon, p.lat],
         ...(screen === "driving"
           ? chaseCameraLayout(height, dashboard)
@@ -101,7 +103,9 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         padding: { top: 0, bottom: 0, left: 0, right: 0 },
         retainPadding: false,
         duration: reducedMotion ? 0 : duration,
-      });
+      };
+      if (fly) m.flyTo(options);
+      else m.easeTo(options);
     };
 
     const overview = () => {
@@ -140,7 +144,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
     const recenter = () => {
       follow.current = true;
       setFollowing(true);
-      moveToPerson(950);
+      moveToPerson(950, true);
     };
     useImperativeHandle(ref, () => ({ overview, recenter }));
 
@@ -165,8 +169,9 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
             library.accessToken = token;
             style = "mapbox://styles/mapbox/dark-v11";
           } else {
-            library =
-              (await import("maplibre-gl")) as unknown as typeof mapboxgl;
+            library = (await import(
+              "maplibre-gl"
+            )) as unknown as typeof mapboxgl;
             const response = await fetch(
               "https://tiles.openfreemap.org/styles/liberty",
               { signal: AbortSignal.timeout(15_000) },
@@ -205,18 +210,35 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           }
           if (disposed || !container.current) return;
           engine.current = library;
+          const view = latest.current.initialView;
           const m = new library.Map({
             container: container.current,
             style,
-            center: [-47.885, -15.791],
-            zoom: 12.5,
-            pitch: 0,
+            center: [view.lon, view.lat],
+            zoom: view.zoom,
+            pitch: view.pitch,
+            bearing: view.bearing,
+            dragRotate: true,
+            pitchWithRotate: true,
+            touchZoomRotate: true,
+            touchPitch: true,
             attributionControl: false,
             maxZoom: 19,
             maxPitch: 75,
             fadeDuration: 200,
           });
           map.current = m;
+          m.touchZoomRotate.enableRotation();
+          const publishView = () => {
+            const center = m.getCenter();
+            latest.current.onViewChange({
+              lat: center.lat,
+              lon: center.lng,
+              zoom: m.getZoom(),
+              bearing: m.getBearing(),
+              pitch: m.getPitch(),
+            });
+          };
           m.on("resize", () => {
             if (follow.current && latest.current.screen === "driving")
               moveToPerson(0);
@@ -225,10 +247,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
             new library.AttributionControl({ compact: true }),
             "bottom-right",
           );
-          m.on("moveend", () => {
-            const center = m.getCenter();
-            latest.current.onViewChange({ lat: center.lat, lon: center.lng });
-          });
+          m.on("moveend", publishView);
           m.on("dragstart", () => {
             follow.current = false;
             setFollowing(false);
@@ -239,6 +258,14 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
               setFollowing(false);
             }
           });
+          const pauseFollow = (e: object) => {
+            if ("originalEvent" in e && e.originalEvent) {
+              follow.current = false;
+              setFollowing(false);
+            }
+          };
+          m.on("pitchstart", pauseFollow);
+          m.on("zoomstart", pauseFollow);
           m.on("click", (e) => {
             if (!latest.current.picking) return;
             latest.current.onChoosePoint({
@@ -290,16 +317,6 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
                 "line-dasharray": [2, 2],
                 "line-opacity": 0.8,
               },
-            });
-            m.on("click", "destination-dot", () => {
-              if (latest.current.picking) return;
-              latest.current.onDestinationClick();
-            });
-            m.on("mouseenter", "destination-dot", () => {
-              m.getCanvas().style.cursor = "pointer";
-            });
-            m.on("mouseleave", "destination-dot", () => {
-              m.getCanvas().style.cursor = "";
             });
             m.addSource("route", { type: "geojson", data: empty });
             m.addLayer({
@@ -380,8 +397,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
             });
             setReady(true);
             latest.current.onMapReady();
-            const center = m.getCenter();
-            latest.current.onViewChange({ lat: center.lat, lon: center.lng });
+            publishView();
           });
         } catch {
           if (!disposed) {
@@ -509,11 +525,8 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         features: props.weatherPoints.map((sample) => ({
           type: "Feature",
           properties: {
-            rain:
-              !!sample.weather &&
-              (sample.weather.condition === "Chuva" ||
-                sample.weather.condition === "Trovoadas"),
-            known: !!sample.weather,
+            rain: rainState(sample.weather) === "rain",
+            known: rainState(sample.weather) !== "unknown",
           },
           geometry: {
             type: "Point",
@@ -523,21 +536,21 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       });
       for (const sample of props.weatherPoints) {
         const weather = sample.weather;
-        const wet =
-          !!weather &&
-          (weather.condition === "Chuva" || weather.condition === "Trovoadas");
+        const state = rainState(weather);
+        const wet = state === "rain";
         const element = document.createElement("button");
         element.type = "button";
-        element.className = `route-weather-marker ${!weather ? "unknown-location-marker" : wet ? "rain-location-marker" : "clear-location-marker"}`;
+        element.className = `route-weather-marker ${state === "unknown" ? "unknown-location-marker" : wet ? "rain-location-marker" : "clear-location-marker"}`;
         const sun = `<svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><circle cx="14" cy="14" r="5" stroke="currentColor" stroke-width="1.6"/><path d="M14 2v3m0 18v3M2 14h3m18 0h3M5.5 5.5l2 2m13 13 2 2m0-17-2 2m-13 13-2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`;
         const cloud = `<svg viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M7 21a6 6 0 0 1 0-12 8 8 0 0 1 15 1 5.5 5.5 0 0 1-1 11Z" stroke="currentColor" stroke-width="1.6" fill="#294857"/></svg>`;
-        element.innerHTML = !weather
-          ? "?"
-          : wet
-            ? rainMarkup
-            : weather.code === 0
-              ? sun
-              : cloud;
+        element.innerHTML =
+          state === "unknown" || !weather
+            ? "?"
+            : wet
+              ? rainMarkup
+              : weather.code === 0
+                ? sun
+                : cloud;
         element.setAttribute(
           "aria-label",
           `${formatDistance(sample.distance_m)} do trajeto: ${weather?.condition ?? "clima indisponível"}${weather ? `, ${Math.round(weather.temperature_c)} graus` : ""}`,
@@ -556,7 +569,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           content.append(condition);
           const time = document.createElement("small");
           time.textContent = weather
-            ? `Dados ${formatTime(weather.at)} · modelo Open-Meteo`
+            ? `Dados ${formatTime(weather.at)} · ${(weather.rain_sources ?? [weather.source]).join(" + ")}${weather.rain_consensus === "disagree" ? " · fontes divergem sobre chuva" : ""}`
             : "Aguardando próxima atualização";
           content.append(time);
           weatherPopup.current = new library.Popup({
@@ -713,6 +726,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           map={ready ? map.current : null}
           host={props.radarHost}
           frame={props.radarFrame}
+          live={props.radarLive}
           enabled={
             props.radarVisible && props.radarOpacity > 0 && !reducedMotion
           }
