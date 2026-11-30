@@ -2570,6 +2570,138 @@ button:active:not(:disabled) {
   border-radius: 12px;
   color: #f0f5f8;
 }
+.appt-search-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  background: #131d25;
+  border: 1px solid #384e5e;
+  border-radius: 12px;
+  color: #9ab1c0;
+  transition: border-color 0.15s ease;
+}
+
+.appt-search-box:focus-within {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.appt-search-box input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: #f0f5f8;
+  font-size: inherit;
+}
+
+.appt-search-box input::placeholder {
+  color: #6f8797;
+}
+
+.appt-hint {
+  font-size: 11px;
+  color: #8fa6b5;
+}
+
+.appt-selected-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.appt-suggestions {
+  display: flex;
+  flex-direction: column;
+  max-height: 200px;
+  overflow-y: auto;
+  border: 1px solid #2b3d4a;
+  border-radius: 12px;
+  background: #131d25;
+}
+
+.appt-suggestion-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid #1e2c37;
+  color: #e9f0f4;
+}
+
+.appt-suggestion-item:last-child {
+  border-bottom: 0;
+}
+
+.appt-suggestion-item:hover {
+  background: #1b2934;
+}
+
+.appt-suggestion-item svg {
+  color: var(--blue);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.appt-suggestion-item strong {
+  display: block;
+  font-size: 12px;
+  color: #f0f5f8;
+}
+
+.appt-suggestion-item small {
+  display: block;
+  font-size: 10px;
+  color: #9ab1c0;
+  margin-top: 2px;
+}
+
+.appt-origin-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: #16232d;
+  border: 1px solid #2c4150;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #a9c0cf;
+}
+
+.appt-origin-note svg {
+  color: var(--blue);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.appt-card-origin {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.appt-card-origin small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #9ab1c0;
+}
+
+.appt-card-origin svg {
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
 .appt-selected-dest {
   display: flex;
   align-items: center;

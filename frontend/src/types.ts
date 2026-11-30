@@ -127,7 +127,9 @@ export interface Appointment {
 export interface CreateAppointmentInput {
   title: string;
   origin: Coordinate;
+  origin_label?: string;
   destination: Coordinate;
+  destination_label?: string;
   event_time: string;
   is_outdoor: boolean;
 }

@@ -1,12 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   CalendarClock,
-  CheckCircle2,
-  Clock,
   CloudRain,
+  LocateFixed,
   MapPin,
-  Navigation2,
+  Navigation,
   Plus,
   RefreshCw,
   Search,
@@ -20,22 +19,36 @@ import type {
   Place,
 } from "../types";
 import { searchPlaces } from "../lib/api";
+import { getPosition } from "../lib/navigation";
 import { Modal } from "./Modal";
 
-function defaultDateTimeLocal() {
-  const date = new Date(Date.now() + 45 * 60 * 1000);
-  const offset = date.getTimezoneOffset();
-  const local = new Date(date.getTime() - offset * 60 * 1000);
-  return local.toISOString().slice(0, 16);
+interface Props {
+  origin: Coordinate;
+  hasGPS: boolean;
+  initialDestination: Place | null;
+  appointments: Appointment[];
+  notifications: AppNotification[];
+  busy: boolean;
+  error: string;
+  onClearError: () => void;
+  onSchedule: (input: CreateAppointmentInput) => Promise<Appointment>;
+  onDelete: (id: string) => Promise<void>;
+  onUpdateOrigin: (
+    id: string,
+    origin: Coordinate,
+    originLabel?: string,
+  ) => Promise<Appointment>;
+  onRefresh: () => void;
+  onNavigateTo: (place: Place) => void;
+  onClose: () => void;
 }
 
-function formatDateTime(iso: string) {
-  return new Date(iso).toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+function defaultDateTimeLocal(): string {
+  const d = new Date(Date.now() + 45 * 60_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+    d.getHours(),
+  )}:${pad(d.getMinutes())}`;
 }
 
 export function AppointmentsModal({
@@ -49,83 +62,140 @@ export function AppointmentsModal({
   onClearError,
   onSchedule,
   onDelete,
+  onUpdateOrigin,
   onRefresh,
   onNavigateTo,
   onClose,
-}: {
-  origin: Coordinate;
-  hasGPS: boolean;
-  initialDestination: Place | null;
-  appointments: Appointment[];
-  notifications: AppNotification[];
-  busy: boolean;
-  error: string;
-  onClearError: () => void;
-  onSchedule: (input: CreateAppointmentInput) => Promise<Appointment>;
-  onDelete: (id: string) => Promise<void>;
-  onRefresh: () => Promise<void>;
-  onNavigateTo: (place: Place) => void;
-  onClose: () => void;
-}) {
-  const [tab, setTab] = useState<"new" | "list">(
-    notifications.length > 0 ? "list" : "new",
-  );
+}: Props) {
+  const [tab, setTab] = useState<"new" | "list">("new");
   const [title, setTitle] = useState("");
   const [eventTime, setEventTime] = useState(defaultDateTimeLocal);
-  const [isOutdoor, setIsOutdoor] = useState(false);
-  const [selectedDest, setSelectedDest] = useState<Place | null>(
+  const [isOutdoor, setIsOutdoor] = useState(true);
+  const [selectedPlace, setSelectedPlace] = useState<Place | null>(
     initialDestination,
   );
   const [query, setQuery] = useState(initialDestination?.name ?? "");
-  const [results, setResults] = useState<Place[]>([]);
+  const [suggestions, setSuggestions] = useState<Place[]>([]);
   const [searching, setSearching] = useState(false);
-  const [localError, setLocalError] = useState("");
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [localFeedback, setLocalFeedback] = useState("");
 
-  const handleSearch = async () => {
-    const trimmed = query.trim();
-    if (trimmed.length < 3) {
-      setLocalError("Digite ao menos 3 caracteres para buscar o endereço.");
+  const [resolvedOrigin, setResolvedOrigin] = useState<Coordinate>(origin);
+  const [gpsResolved, setGpsResolved] = useState<boolean>(hasGPS);
+  const [locatingOrigin, setLocatingOrigin] = useState<boolean>(false);
+
+  // Solicita o GPS automaticamente ao abrir o modal caso ainda não esteja conectado
+  useEffect(() => {
+    if (hasGPS) {
+      setResolvedOrigin(origin);
+      setGpsResolved(true);
       return;
     }
-    setLocalError("");
-    setSearching(true);
-    try {
-      const places = await searchPlaces(trimmed, origin);
-      setResults(places);
-      if (places.length === 0) {
-        setLocalError("Nenhum local encontrado para essa busca.");
-      }
-    } catch (e) {
-      setLocalError((e as Error).message);
-    } finally {
-      setSearching(false);
+
+    let active = true;
+    setLocatingOrigin(true);
+    void getPosition({
+      enableHighAccuracy: true,
+      maximumAge: 15_000,
+      timeout: 10_000,
+    })
+      .then((pos) => {
+        if (!active) return;
+        setResolvedOrigin({
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+        });
+        setGpsResolved(true);
+      })
+      .catch(() => {
+        // Mantém o centro do mapa (origin) como fallback se o usuário recusar
+      })
+      .finally(() => {
+        if (active) setLocatingOrigin(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [hasGPS, origin]);
+
+  useEffect(() => {
+    if (selectedPlace && query.trim() === selectedPlace.name) {
+      setSuggestions([]);
+      return;
     }
-  };
+    const term = query.trim();
+    if (term.length < 2) {
+      setSuggestions([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const results = await searchPlaces(term, origin, controller.signal);
+        if (!controller.signal.aborted) {
+          setSuggestions(results.slice(0, 5));
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSuggestions([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, origin, selectedPlace]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLocalError("");
     onClearError();
+    setLocalFeedback("");
+    if (!selectedPlace) return;
 
-    if (title.trim().length < 2) {
-      setLocalError("Informe um título com pelo menos 2 caracteres.");
-      return;
-    }
-    if (!selectedDest) {
-      setLocalError("Busque e selecione um local de destino na lista.");
-      return;
-    }
-    const parsed = new Date(eventTime);
-    if (Number.isNaN(parsed.getTime()) || parsed.getTime() <= Date.now()) {
-      setLocalError("Escolha uma data e horário no futuro.");
-      return;
+    const parsedDate = new Date(eventTime);
+    if (Number.isNaN(parsedDate.getTime())) return;
+
+    let finalOrigin = resolvedOrigin;
+    let finalLabel = gpsResolved
+      ? "Localização atual (GPS)"
+      : "Ponto no mapa (GPS indisponível)";
+
+    setLocatingOrigin(true);
+    try {
+      const pos = await getPosition({
+        enableHighAccuracy: true,
+        maximumAge: 10_000,
+        timeout: 8_000,
+      });
+      finalOrigin = {
+        lat: pos.coords.latitude,
+        lon: pos.coords.longitude,
+      };
+      finalLabel = "Localização atual (GPS)";
+      setResolvedOrigin(finalOrigin);
+      setGpsResolved(true);
+    } catch {
+      // Usa resolvedOrigin (GPS obtido ao abrir o modal ou centro do mapa como fallback)
+    } finally {
+      setLocatingOrigin(false);
     }
 
     await onSchedule({
       title: title.trim(),
-      origin,
-      destination: selectedDest.position,
-      event_time: parsed.toISOString(),
+      origin: finalOrigin,
+      origin_label: finalLabel,
+      destination: selectedPlace.position,
+      destination_label: selectedPlace.name,
+      event_time: parsedDate.toISOString(),
       is_outdoor: isOutdoor,
     });
 
@@ -133,134 +203,159 @@ export function AppointmentsModal({
     setTab("list");
   };
 
+  const handleRefreshOrigin = async (apptId: string) => {
+    onClearError();
+    setLocalFeedback("");
+    setUpdatingId(apptId);
+    try {
+      let currentCoords: Coordinate = origin;
+      let label = hasGPS ? "Localização atual (GPS)" : "Ponto atual do mapa";
+      try {
+        const pos = await getPosition({
+          enableHighAccuracy: true,
+          maximumAge: 10_000,
+          timeout: 8_000,
+        });
+        currentCoords = {
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+        };
+        label = "Localização atual (GPS)";
+      } catch {
+        // Faz fallback para a última posição conhecida / centro do mapa
+      }
+
+      await onUpdateOrigin(apptId, currentCoords, label);
+      setLocalFeedback(
+        "Ponto de saída atualizado! O tempo de trajeto e o horário de saída serão recalculados.",
+      );
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
   return (
     <Modal title="Compromissos e Alertas" onClose={onClose} full>
-      <div className="appt-tabs" role="tablist">
+      <div className="appt-tabs">
         <button
-          role="tab"
-          aria-selected={tab === "new"}
+          type="button"
           className={tab === "new" ? "active" : ""}
-          onClick={() => setTab("new")}
+          onClick={() => {
+            onClearError();
+            setLocalFeedback("");
+            setTab("new");
+          }}
         >
           <Plus size={16} />
-          Novo compromisso
+          <span>Novo compromisso</span>
         </button>
         <button
-          role="tab"
-          aria-selected={tab === "list"}
+          type="button"
           className={tab === "list" ? "active" : ""}
-          onClick={() => setTab("list")}
+          onClick={() => {
+            onClearError();
+            setLocalFeedback("");
+            setTab("list");
+            onRefresh();
+          }}
         >
-          <Bell size={16} />
-          Agenda ({appointments.length})
-          {notifications.length > 0 && (
-            <span className="appt-badge">{notifications.length}</span>
-          )}
+          <CalendarClock size={16} />
+          <span>Agenda ({appointments.length})</span>
         </button>
       </div>
 
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+        </div>
+      )}
+
+      {localFeedback && (
+        <div className="appt-origin-note" role="status">
+          <LocateFixed size={15} />
+          <span>{localFeedback}</span>
+        </div>
+      )}
+
       {tab === "new" ? (
         <form className="appt-form" onSubmit={(e) => void handleSubmit(e)}>
-          <div className="search-origin">
-            <span className="origin-indicator" />
-            <div>
-              <strong>
-                {hasGPS ? "Origem: sua posição atual (GPS)" : "Origem: centro do mapa"}
-              </strong>
-              <small>
-                {origin.lat.toFixed(4)}, {origin.lon.toFixed(4)}
-              </small>
-            </div>
-          </div>
-
           <label className="appt-field">
             <span>Título do compromisso</span>
             <input
               type="text"
-              placeholder="Ex.: Aula na UnB, Futebol no Parque…"
-              maxLength={120}
+              placeholder="Ex.: Aula na UnB, Consulta médica..."
               value={title}
+              minLength={2}
+              maxLength={120}
+              required
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
 
+          <div className="appt-field">
+            <span>Destino no Distrito Federal</span>
+            <div className="appt-search-box">
+              <Search size={17} />
+              <input
+                type="text"
+                placeholder="Buscar endereço ou local..."
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  if (selectedPlace && e.target.value !== selectedPlace.name) {
+                    setSelectedPlace(null);
+                  }
+                }}
+              />
+            </div>
+
+            {searching && (
+              <small className="appt-hint">Buscando locais...</small>
+            )}
+
+            {suggestions.length > 0 && (
+              <div className="appt-suggestions">
+                {suggestions.map((place, idx) => (
+                  <button
+                    type="button"
+                    key={`${place.name}-${idx}`}
+                    className="appt-suggestion-item"
+                    onClick={() => {
+                      setSelectedPlace(place);
+                      setQuery(place.name);
+                      setSuggestions([]);
+                    }}
+                  >
+                    <MapPin size={15} />
+                    <div>
+                      <strong>{place.name}</strong>
+                      <small>{place.address}</small>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {selectedPlace && (
+              <small className="appt-selected-badge">
+                Destino selecionado: {selectedPlace.name}
+              </small>
+            )}
+          </div>
+
           <label className="appt-field">
-            <span>Data e horário de chegada</span>
+            <span>Data e horário</span>
             <input
               type="datetime-local"
               value={eventTime}
+              required
               onChange={(e) => setEventTime(e.target.value)}
             />
           </label>
 
-          <div className="appt-field">
-            <span>Local de destino</span>
-            <div className="search-form">
-              <Search size={18} />
-              <input
-                type="text"
-                placeholder="Buscar endereço ou ponto em Brasília…"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setSelectedDest(null);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void handleSearch();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                disabled={searching}
-                onClick={() => void handleSearch()}
-                aria-label="Buscar destino do compromisso"
-              >
-                <Search size={17} />
-              </button>
-            </div>
-          </div>
-
-          {selectedDest && (
-            <div className="appt-selected-dest">
-              <CheckCircle2 size={17} />
-              <div>
-                <strong>{selectedDest.name}</strong>
-                <small>{selectedDest.address}</small>
-              </div>
-            </div>
-          )}
-
-          {results.length > 0 && !selectedDest && (
-            <div className="appt-results">
-              {results.map((place, idx) => (
-                <button
-                  type="button"
-                  key={idx}
-                  className="place-row"
-                  onClick={() => {
-                    setSelectedDest(place);
-                    setQuery(place.name);
-                    setResults([]);
-                  }}
-                >
-                  <span className="place-icon">
-                    <MapPin size={18} />
-                  </span>
-                  <span>
-                    <strong>{place.name}</strong>
-                    <small>{place.address}</small>
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-
           <label className="toggle-row">
             <span>
-              <CloudRain size={20} /> Evento ao ar livre (alertar chuva)
+              <CloudRain size={19} /> Evento ao ar livre (alertar chuva)
             </span>
             <input
               type="checkbox"
@@ -270,122 +365,156 @@ export function AppointmentsModal({
             <span className="toggle-track" />
           </label>
 
-          {(localError || error) && (
-            <div className="inline-message" role="alert">
-              {localError || error}
-            </div>
-          )}
+          <p className="appt-origin-note">
+            <LocateFixed size={15} />
+            <span>
+              O alerta de saída é calculado a partir da sua{" "}
+              <strong>{hasGPS ? "posição GPS atual" : "posição no mapa"}</strong>
+              . Se mudar de lugar antes do evento, você poderá atualizar o ponto
+              de saída na aba <strong>Agenda</strong> — e, ao abrir o alerta, a
+              rota será traçada da sua localização no momento.
+            </span>
+          </p>
 
-          <button className="primary-button" type="submit" disabled={busy}>
-            <CalendarClock size={20} />
-            <span>{busy ? "Salvando…" : "Agendar monitoramento"}</span>
+          <button
+            type="submit"
+            className="primary-button"
+            disabled={busy || !selectedPlace || title.trim().length < 2}
+          >
+            <Bell size={18} />
+            <span>{busy ? "Salvando..." : "Agendar monitoramento"}</span>
           </button>
         </form>
       ) : (
-        <div className="appt-overview">
-          <div className="section-heading">
-            <span>ALERTAS PROATIVOS ({notifications.length})</span>
-            <button
-              className="icon-button"
-              onClick={() => void onRefresh()}
-              aria-label="Atualizar alertas e compromissos"
-            >
-              <RefreshCw size={15} />
-            </button>
-          </div>
-
-          {notifications.length === 0 ? (
-            <p className="search-helper">
-              Nenhum alerta disparado ainda. O monitor verifica rota e chuva a
-              cada minuto para compromissos nas próximas 3 horas.
-            </p>
-          ) : (
-            <div className="appt-notif-list">
-              {[...notifications].reverse().map((n) => (
+        <div className="appt-list">
+          {notifications.length > 0 && (
+            <div className="appt-alerts-section">
+              <div className="appt-section-header">
+                <h4>Alertas ativos ({notifications.length})</h4>
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={onRefresh}
+                  aria-label="Atualizar alertas"
+                >
+                  <RefreshCw size={15} />
+                </button>
+              </div>
+              {notifications.map((n) => (
                 <div
                   key={n.id}
-                  className={`appt-notif-card ${n.type === "weather" ? "is-weather" : "is-departure"}`}
+                  className={`appt-alert-card ${
+                    n.type === "weather" ? "is-weather" : "is-departure"
+                  }`}
                 >
-                  {n.type === "weather" ? (
-                    <CloudRain size={20} />
-                  ) : (
-                    <Clock size={20} />
-                  )}
-                  <div>
-                    <strong>{n.title}</strong>
-                    <p>{n.message}</p>
-                    <small>Emitido em {formatDateTime(n.created_at)}</small>
-                  </div>
+                  <strong>{n.title}</strong>
+                  <p>{n.message}</p>
                 </div>
               ))}
             </div>
           )}
 
-          <div className="section-heading">
-            <span>COMPROMISSOS MONITORADOS ({appointments.length})</span>
-          </div>
-
           {appointments.length === 0 ? (
             <div className="empty-library">
-              <CalendarClock size={36} strokeWidth={1.2} />
+              <CalendarClock size={36} strokeWidth={1.3} />
               <h3>Nenhum compromisso agendado</h3>
               <p>
                 Cadastre um compromisso para receber alertas de hora de sair e
-                chuva no destino.
+                previsão de chuva no destino.
               </p>
-              <button
-                className="primary-button"
-                onClick={() => setTab("new")}
-              >
-                Agendar agora <Plus size={18} />
-              </button>
             </div>
           ) : (
-            <div className="appt-list">
-              {appointments.map((appt) => (
+            appointments.map((appt) => {
+              const dt = new Date(appt.event_time);
+              const destLabel =
+                appt.destination_label ||
+                appt.destination_name ||
+                "Destino do compromisso";
+              const isUpdatingThis = updatingId === appt.id;
+
+              return (
                 <div key={appt.id} className="appt-card">
                   <div className="appt-card-top">
-                    <strong>{appt.title}</strong>
-                    <span>{formatDateTime(appt.event_time)}</span>
+                    <div>
+                      <strong>{appt.title}</strong>
+                      <small style={{ display: "block", marginTop: 3 }}>
+                        {dt.toLocaleDateString("pt-BR", {
+                          day: "2-digit",
+                          month: "2-digit",
+                        })}{" "}
+                        às{" "}
+                        {dt.toLocaleTimeString("pt-BR", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </small>
+                    </div>
+                    <div className="appt-badges">
+                      {appt.is_outdoor && (
+                        <span className="appt-pill">Ar livre</span>
+                      )}
+                      {appt.departure_notified && (
+                        <span className="appt-pill done">Saída alertada</span>
+                      )}
+                      {appt.weather_notified && (
+                        <span className="appt-pill done">Chuva alertada</span>
+                      )}
+                    </div>
                   </div>
-                  <div className="appt-tags">
-                    {appt.is_outdoor && (
-                      <span className="appt-tag">
-                        <CloudRain size={12} /> Ao ar livre
-                      </span>
-                    )}
-                    {appt.departure_notified && (
-                      <span className="appt-tag notified">Saída alertada</span>
-                    )}
-                    {appt.weather_notified && (
-                      <span className="appt-tag notified">Chuva alertada</span>
-                    )}
+
+                  <div className="appt-card-origin">
+                    <small>
+                      <LocateFixed size={12} /> Saída considerada:{" "}
+                      <strong>
+                        {appt.origin_label || "Local do agendamento"}
+                      </strong>
+                    </small>
+                    <small>
+                      <MapPin size={12} /> Destino: <strong>{destLabel}</strong>
+                    </small>
                   </div>
+
                   <div className="appt-card-actions">
                     <button
-                        className="text-button"
-                        onClick={() => {
+                      type="button"
+                      className="text-button"
+                      onClick={() => {
                         onClose();
                         onNavigateTo({
-                            name: appt.title,
-                            address: `${appt.destination.lat.toFixed(4)}, ${appt.destination.lon.toFixed(4)}`,
-                            position: appt.destination,
+                          name: destLabel,
+                          address: destLabel,
+                          position: appt.destination,
                         });
-                        }}
+                      }}
                     >
-                        <Navigation2 size={15} /> Traçar rota agora
+                      <Navigation size={15} />
+                      <span>Traçar rota</span>
                     </button>
+
                     <button
-                        className="icon-button"
-                        aria-label={`Excluir ${appt.title}`}
-                        onClick={() => void onDelete(appt.id)}
+                      type="button"
+                      className="text-button"
+                      disabled={busy || isUpdatingThis}
+                      onClick={() => void handleRefreshOrigin(appt.id)}
                     >
-                        <Trash2 size={16} />
+                      <LocateFixed size={15} />
+                      <span>
+                        {isUpdatingThis ? "Atualizando..." : "Atualizar saída"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="icon-button"
+                      aria-label={`Excluir ${appt.title}`}
+                      onClick={() => void onDelete(appt.id)}
+                    >
+                      <Trash2 size={16} />
                     </button>
                   </div>
                 </div>
-              ))}
-            </div>
+              );
+            })
           )}
         </div>
       )}

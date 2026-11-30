@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   AppNotification,
   Appointment,
+  Coordinate,
   CreateAppointmentInput,
 } from "../types";
 import type { SnoozeMinutes } from "../components/AppointmentAlertOverlay";
@@ -11,6 +12,7 @@ import {
   fetchNotifications,
   deleteAppointment,
   snoozeAppointment,
+  updateAppointmentOrigin,
 } from "./api";
 
 export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
@@ -123,6 +125,31 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     }
   }, []);
 
+  const updateOrigin = useCallback(
+    async (
+      id: string,
+      origin: Coordinate,
+      originLabel = "Localização atual",
+    ) => {
+      setBusy(true);
+      setError("");
+      try {
+        const updated = await updateAppointmentOrigin(id, origin, originLabel);
+        setAppointments((prev) =>
+          prev.map((item) => (item.id === id ? updated : item)),
+        );
+        return updated;
+      } catch (e) {
+        const msg = (e as Error).message;
+        setError(msg);
+        throw e;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
   const remove = useCallback(async (id: string) => {
     setError("");
     try {
@@ -148,6 +175,7 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     refresh,
     schedule,
     snooze,
+    updateOrigin,
     remove,
   };
 }

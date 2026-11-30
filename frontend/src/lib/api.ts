@@ -92,7 +92,7 @@ export const fetchRouteTraffic = (
     signal,
   });
 
-  export const createAppointment = (
+export const createAppointment = (
   input: CreateAppointmentInput,
   signal?: AbortSignal,
 ) =>
@@ -102,7 +102,9 @@ export const fetchRouteTraffic = (
     body: JSON.stringify({
       title: input.title,
       origin: { lat: input.origin.lat, lon: input.origin.lon },
+      origin_label: input.origin_label,
       destination: { lat: input.destination.lat, lon: input.destination.lon },
+      destination_label: input.destination_label,
       event_time: input.event_time,
       is_outdoor: input.is_outdoor,
     }),
@@ -143,19 +145,37 @@ export const fetchNotifications = async (signal?: AbortSignal) => {
   return data.notifications ?? [];
 };
 
-export async function snoozeAppointment(
+export const snoozeAppointment = (
   id: string,
   minutes: 1 | 2 | 5 | 10,
   signal?: AbortSignal,
-): Promise<Appointment> {
-  const response = await fetch(`/api/appointments/${encodeURIComponent(id)}/snooze`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ minutes }),
-    signal,
-  });
-  if (!response.ok) {
-    throw new Error("Não foi possível adiar o alerta.");
-  }
-  return (await response.json()) as Appointment;
-}
+) =>
+  request<Appointment>(
+    `/api/appointments/${encodeURIComponent(id)}/snooze`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ minutes }),
+      signal,
+    },
+  );
+
+export const updateAppointmentOrigin = (
+  id: string,
+  origin: Coordinate,
+  originLabel = "Localização atual",
+  signal?: AbortSignal,
+) =>
+  request<Appointment>(
+    `/api/appointments/${encodeURIComponent(id)}/origin`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        origin: { lat: origin.lat, lon: origin.lon },
+        origin_label: originLabel,
+      }),
+      signal,
+    },
+  );
+

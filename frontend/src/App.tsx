@@ -1574,6 +1574,15 @@ export default function App() {
               await appointmentsState.remove(id);
               setToast("Compromisso excluído.");
             }}
+            onUpdateOrigin={async (id, coords, label) => {
+              const updated = await appointmentsState.updateOrigin(
+                id,
+                coords,
+                label,
+              );
+              setToast("Ponto de saída atualizado.");
+              return updated;
+            }}
             onRefresh={() => appointmentsState.refresh()}
             onNavigateTo={(place) => void chooseDestination(place)}
             onClose={() => setAppointmentsOpen(false)}

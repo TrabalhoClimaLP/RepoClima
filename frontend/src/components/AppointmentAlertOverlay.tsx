@@ -66,8 +66,8 @@ export function AppointmentAlertOverlay({
           </div>
           <div className="appt-alert-heading-group">
             <span className="appt-alert-badge">
-              {isDeparture ? "Hora de sair" : "Alerta de chuva"} •{" "}
-              {eventTimeLabel}
+                {isDeparture ? "Hora de sair" : "Alerta de chuva"} - Compromisso às{" "}
+                {eventTimeLabel}
             </span>
             <h2 id="appt-alert-heading">{appointment.title}</h2>
           </div>
@@ -76,25 +76,24 @@ export function AppointmentAlertOverlay({
         <p className="appt-alert-body">{notification.message}</p>
 
         <div className="appt-alert-meta">
-          {appointment.origin_label && (
-            <div className="appt-alert-meta-row">
-              <Navigation size={14} />
-              <span>
-                <strong>Saída:</strong> {appointment.origin_label}
-              </span>
-            </div>
-          )}
+          <div className="appt-alert-meta-row">
+            <Navigation size={14} />
+            <span>
+              <strong>Ponto de referência do alerta:</strong>{" "}
+              {appointment.origin_label || "Local do agendamento"}
+            </span>
+          </div>
           <div className="appt-alert-meta-row">
             <MapPin size={14} />
             <span>
-                <strong>Destino:</strong>{" "}
-                {appointment.destination_label || appointment.destination_name}
+              <strong>Destino:</strong>{" "}
+              {appointment.destination_label || appointment.destination_name}
             </span>
           </div>
         </div>
 
         <div className="appt-alert-actions">
-          {/* Botão 1: Traçar rota imediatamente */}
+          {/* Botão 1: Traçar rota da posição atual (GPS do momento) */}
           <button
             type="button"
             className="appt-alert-btn is-primary"
@@ -102,7 +101,7 @@ export function AppointmentAlertOverlay({
             onClick={() => onRouteNow(appointment, notification)}
           >
             <Navigation size={16} />
-            <span>Traçar rota agora</span>
+            <span>Traçar rota da minha posição atual</span>
           </button>
 
           {/* Botão 2: Adiar alerta (1, 2, 5 ou 10 min) */}
