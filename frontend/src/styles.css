@@ -31,11 +31,6 @@ textarea,
 select {
   font: inherit;
 }
-input,
-select,
-textarea {
-  font-size: max(16px, 1rem);
-}
 button,
 a,
 input {
@@ -127,7 +122,7 @@ button:active:not(:disabled) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  z-index: 6;
+  z-index: 3;
 }
 .wordmark {
   display: flex;
@@ -256,16 +251,6 @@ button:active:not(:disabled) {
   flex-direction: column;
   gap: 10px;
   z-index: 4;
-}
-/* A tall preview sheet leaves room for one compact row above it. */
-.is-preview:not(.is-sheet-collapsed) .map-actions {
-  top: calc(76px + env(safe-area-inset-top));
-  bottom: auto;
-  flex-direction: row;
-  gap: 8px;
-}
-.is-preview:not(.is-sheet-collapsed) .top-weather {
-  display: none;
 }
 .map-action {
   color: #b3c5d2;
@@ -1031,7 +1016,7 @@ button:active:not(:disabled) {
   background: none;
   outline: none;
   color: #f0f5f8;
-  font-size: max(16px, 1rem);
+  font-size: 13px;
   padding: 10px 0;
 }
 .search-form input::placeholder {
@@ -1610,7 +1595,6 @@ button:active:not(:disabled) {
 @media (max-width: 599px) {
   .full-modal {
     width: 100vw;
-    max-width: none;
     height: 100dvh;
     max-height: 100dvh;
     min-height: 100dvh;
@@ -2176,10 +2160,17 @@ button:active:not(:disabled) {
   color: #b5ccdb;
 }
 /* Route icons convey model conditions; only the radar mask animates rainfall. */
-.route-weather-marker .cloud-rain-drops {
-  animation: none;
-}
+.route-weather-marker .cloud-rain-drops { animation: none; }
 
+.place-meta { display: flex; gap: 8px; align-items: center; margin-top: 2px; }
+.status-badge { padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.status-badge.open { background: #17402b; color: #7be3a7; }
+.status-badge.soon { background: #4a3a14; color: #f2c96b; }
+.status-badge.closed { background: #4a1f26; color: #ff8f9d; }
+.status-badge.unknown { background: #26323b; color: #a4b3bd; }
+.schedule-list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 8px; }
+.schedule-list li { display: flex; justify-content: space-between; gap: 12px; }
+.place-details { display: grid; gap: 8px; }
 /* Mobile controls keep map space available without hiding primary actions. */
 [hidden] {
   display: none !important;
