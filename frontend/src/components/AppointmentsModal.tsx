@@ -368,21 +368,39 @@ export function AppointmentsModal({
           <p className="appt-origin-note">
             <LocateFixed size={15} />
             <span>
-              O alerta de saída é calculado a partir da sua{" "}
-              <strong>{hasGPS ? "posição GPS atual" : "posição no mapa"}</strong>
-              . Se mudar de lugar antes do evento, você poderá atualizar o ponto
-              de saída na aba <strong>Agenda</strong> — e, ao abrir o alerta, a
-              rota será traçada da sua localização no momento.
+              {locatingOrigin ? (
+                <>Obtendo sua <strong>localização GPS atual</strong>...</>
+              ) : gpsResolved ? (
+                <>
+                  O alerta de saída será calculado a partir da sua{" "}
+                  <strong>localização GPS atual</strong>. Se mudar de lugar antes
+                  do evento, atualize o ponto de saída na aba{" "}
+                  <strong>Agenda</strong>.
+                </>
+              ) : (
+                <>
+                  GPS indisponível — usando o <strong>ponto atual do mapa</strong>{" "}
+                  como referência inicial (ou permita o GPS ao salvar).
+                </>
+              )}
             </span>
           </p>
 
           <button
             type="submit"
             className="primary-button"
-            disabled={busy || !selectedPlace || title.trim().length < 2}
+            disabled={
+              busy || locatingOrigin || !selectedPlace || title.trim().length < 2
+            }
           >
             <Bell size={18} />
-            <span>{busy ? "Salvando..." : "Agendar monitoramento"}</span>
+            <span>
+              {locatingOrigin
+                ? "Obtendo localização..."
+                : busy
+                  ? "Salvando..."
+                  : "Agendar monitoramento"}
+            </span>
           </button>
         </form>
       ) : (
