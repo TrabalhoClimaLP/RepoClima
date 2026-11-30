@@ -264,6 +264,7 @@ func (s *AppointmentStore) upcomingAppointments(now time.Time, window time.Durat
 			}
 			appt.SnoozeUntil = nil
 			appt.DepartureNotified = false
+			appt.WeatherNotified = false
 			dirty = true
 		}
 
@@ -479,7 +480,7 @@ func (a *API) listNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 const (
-	defaultCheckInterval = time.Minute
+	defaultCheckInterval = 15 * time.Second
 	lookaheadWindow      = 3 * time.Hour
 	departureBuffer      = 10 * time.Minute
 	schedulerWorkers     = 3
