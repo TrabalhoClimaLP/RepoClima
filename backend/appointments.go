@@ -586,6 +586,77 @@ func (a *API) evaluateAppointment(ctx context.Context, appt Appointment, now tim
 	wg.Wait()
 }
 
+// updateOrigin atualiza o ponto de saída de um compromisso existente e reativa
+// o cálculo de alerta de saída para o novo trajeto.
+func (s *AppointmentStore) updateOrigin(id string, origin Coordinate, originLabel string) (Appointment, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	idx := -1
+	for i := range s.appointments {
+		if s.appointments[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return Appointment{}, false, nil
+	}
+
+	prev := s.appointments[idx]
+	s.appointments[idx].Origin = &origin
+	s.appointments[idx].OriginLabel = originLabel
+	s.appointments[idx].DepartureNotified = false
+	s.appointments[idx].SnoozeUntil = nil
+
+	if err := s.saveLocked(); err != nil {
+		s.appointments[idx] = prev
+		return Appointment{}, false, err
+	}
+	return s.appointments[idx], true, nil
+}
+
+type UpdateOriginRequest struct {
+	Origin      *Coordinate `json:"origin"`
+	OriginLabel string      `json:"origin_label"`
+}
+
+// updateAppointmentOrigin atualiza o ponto de origem de um compromisso existente
+// com a localização atual do usuário e força o recálculo do horário de saída.
+func (a *API) updateAppointmentOrigin(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		fail(w, 400, "invalid_id", "Informe o identificador do compromisso.")
+		return
+	}
+
+	var req UpdateOriginRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Origin == nil || !req.Origin.valid() {
+		fail(w, 400, "invalid_coordinates", "Informe uma localização de origem válida.")
+		return
+	}
+
+	label := strings.TrimSpace(req.OriginLabel)
+	if label == "" {
+		label = "Localização atual"
+	}
+
+	updated, found, err := a.appointments.updateOrigin(id, *req.Origin, label)
+	if err != nil {
+		fail(w, 500, "storage_unavailable", "Não foi possível atualizar o ponto de saída.")
+		return
+	}
+	if !found {
+		fail(w, 404, "not_found", "Compromisso não encontrado.")
+		return
+	}
+
+	respond(w, 200, updated)
+}
+
 // forecastAt consulta a previsão horária da Open-Meteo para o horário exato do compromisso (target).
 // Se a previsão horária falhar, faz fallback para o clima atual (a.weather).
 func (a *API) forecastAt(ctx context.Context, pos Coordinate, target time.Time) (WeatherData, error) {

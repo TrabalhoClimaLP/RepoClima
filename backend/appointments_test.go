@@ -359,3 +359,110 @@ func TestAppointmentCustomOriginAndSnooze(t *testing.T) {
 		t.Fatalf("esperava novo alerta após expirar snooze, obteve %d", len(store.listNotifications()))
 	}
 }
+
+func TestUpdateAppointmentOriginRecalculatesDeparture(t *testing.T) {
+	// Mock OSRM: retorna 5 min (300s) para a origem antiga (-15.79) e 25 min (1500s) para a nova (-15.85)
+	osrmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		duration := 300.0
+		if strings.Contains(r.URL.Path, "-15.8500") {
+			duration = 1500.0
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": "Ok",
+			"routes": []map[string]any{
+				{
+					"distance": 10000.0,
+					"duration": duration,
+					"geometry": map[string]any{
+						"type":        "LineString",
+						"coordinates": [][]float64{{-47.88, -15.79}, {-47.92, -15.81}},
+					},
+					"legs": []any{},
+				},
+			},
+		})
+	}))
+	defer osrmSrv.Close()
+
+	api := newAPI()
+	api.osrmURL = osrmSrv.URL
+	store, err := newAppointmentStore(filepath.Join(t.TempDir(), "appointments.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.appointments = store
+	h := api.handler("")
+
+	// Compromisso daqui a 30 min: com trajeto de 5 min (+10 min buffer = 15 min), ainda NÃO é hora de sair
+	eventTime := time.Now().UTC().Add(30 * time.Minute)
+	payload := fmt.Sprintf(`{
+		"title": "Reunião",
+		"origin": {"lat": -15.7900, "lon": -47.8800},
+		"origin_label": "Asa Norte",
+		"destination": {"lat": -15.8100, "lon": -47.9200},
+		"destination_label": "Esplanada",
+		"event_time": %q,
+		"is_outdoor": false
+	}`, eventTime.Format(time.RFC3339))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/appointments", strings.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("esperava 201, obteve %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var created Appointment
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	api.checkAppointments(context.Background(), now)
+	if len(store.listNotifications()) != 0 {
+		t.Fatalf("não deveria notificar saída ainda com origem próxima")
+	}
+
+	// Rejeita origem inválida (400) e ID inexistente (404)
+	badReq := httptest.NewRequest(http.MethodPatch, "/api/appointments/"+created.ID+"/origin", strings.NewReader(`{"origin":{"lat":999,"lon":0}}`))
+	badReq.Header.Set("Content-Type", "application/json")
+	badRec := httptest.NewRecorder()
+	h.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("esperava 400 para coordenada inválida, obteve %d", badRec.Code)
+	}
+
+	notFoundReq := httptest.NewRequest(http.MethodPatch, "/api/appointments/inexistente/origin", strings.NewReader(`{"origin":{"lat":-15.85,"lon":-47.95}}`))
+	notFoundReq.Header.Set("Content-Type", "application/json")
+	notFoundRec := httptest.NewRecorder()
+	h.ServeHTTP(notFoundRec, notFoundReq)
+	if notFoundRec.Code != http.StatusNotFound {
+		t.Fatalf("esperava 404 para ID inexistente, obteve %d", notFoundRec.Code)
+	}
+
+	// Atualiza origem para um local mais distante (-15.85 -> 25 min + 10 min buffer = 35 min > 30 min)
+	patchBody := `{"origin":{"lat":-15.8500,"lon":-47.9500},"origin_label":"Taguatinga"}`
+	patchReq := httptest.NewRequest(http.MethodPatch, "/api/appointments/"+created.ID+"/origin", strings.NewReader(patchBody))
+	patchReq.Header.Set("Content-Type", "application/json")
+	patchRec := httptest.NewRecorder()
+	h.ServeHTTP(patchRec, patchReq)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("esperava 200 no PATCH origin, obteve %d: %s", patchRec.Code, patchRec.Body.String())
+	}
+
+	var updated Appointment
+	if err := json.Unmarshal(patchRec.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.OriginLabel != "Taguatinga" {
+		t.Fatalf("esperava origin_label 'Taguatinga', obteve %q", updated.OriginLabel)
+	}
+
+	// Com a nova origem mais distante, o worker deve disparar o alerta de saída imediatamente
+	api.checkAppointments(context.Background(), now)
+	if len(store.listNotifications()) != 1 {
+		t.Fatalf("esperava 1 alerta de saída após atualizar origem, obteve %d", len(store.listNotifications()))
+	}
+}
