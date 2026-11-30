@@ -4,11 +4,13 @@ import type {
   Appointment,
   CreateAppointmentInput,
 } from "../types";
+import type { SnoozeMinutes } from "../components/AppointmentAlertOverlay";
 import {
   createAppointment,
   fetchAppointments,
   fetchNotifications,
   deleteAppointment,
+  snoozeAppointment,
 } from "./api";
 
 export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
@@ -67,7 +69,7 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
       if (document.visibilityState === "visible" && navigator.onLine) {
         void refresh(controller.signal);
       }
-    }, 20_000);
+    }, 10_000);
 
     return () => {
       controller.abort();
@@ -100,6 +102,27 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     [],
   );
 
+  const snooze = useCallback(async (id: string, minutes: SnoozeMinutes) => {
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await snoozeAppointment(id, minutes);
+      setAppointments((prev) =>
+        prev.map((item) => (item.id === id ? updated : item)),
+      );
+      setNotifications((prev) =>
+        prev.filter((item) => item.appointment_id !== id),
+      );
+      return updated;
+    } catch (e) {
+      const msg = (e as Error).message;
+      setError(msg);
+      throw e;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
   const remove = useCallback(async (id: string) => {
     setError("");
     try {
@@ -124,6 +147,7 @@ export function useAppointments(onNewAlert?: (alert: AppNotification) => void) {
     setError,
     refresh,
     schedule,
+    snooze,
     remove,
   };
 }

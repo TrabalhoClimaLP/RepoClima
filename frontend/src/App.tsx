@@ -1594,10 +1594,14 @@ export default function App() {
               position: appt.destination,
             });
           }}
-          onSnooze={(_appt, notif, minutes: SnoozeMinutes) => {
-            // Na próxima etapa conectaremos ao endpoint POST /api/appointments/{id}/snooze
-            setDismissedNotifIds((prev) => [...prev, notif.id]);
-            setToast(`Alerta adiado por ${minutes} min.`);
+          onSnooze={async (appt, notif, minutes: SnoozeMinutes) => {
+            try {
+              await appointmentsState.snooze(appt.id, minutes);
+              setDismissedNotifIds((prev) => prev.filter((id) => id !== notif.id));
+              setToast(`Alerta adiado por ${minutes} min.`);
+            } catch (e) {
+              setToast((e as Error).message);
+            }
           }}
           onDismissAndDelete={async (appt, notif) => {
             setDismissedNotifIds((prev) => [...prev, notif.id]);
@@ -1605,7 +1609,7 @@ export default function App() {
             setToast("Compromisso dispensado e excluído.");
           }}
         />
-        
+
       </div>
     </div>
   );

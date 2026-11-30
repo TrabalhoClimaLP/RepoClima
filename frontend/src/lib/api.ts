@@ -142,3 +142,20 @@ export const fetchNotifications = async (signal?: AbortSignal) => {
   );
   return data.notifications ?? [];
 };
+
+export async function snoozeAppointment(
+  id: string,
+  minutes: 1 | 2 | 5 | 10,
+  signal?: AbortSignal,
+): Promise<Appointment> {
+  const response = await fetch(`/api/appointments/${encodeURIComponent(id)}/snooze`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ minutes }),
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error("Não foi possível adiar o alerta.");
+  }
+  return (await response.json()) as Appointment;
+}
