@@ -74,6 +74,10 @@ import { TrafficPanel } from "./components/TrafficPanel";
 import { MapLegend } from "./components/MapLegend";
 import { useAppointments } from "./lib/useAppointments";
 import { AppointmentsModal } from "./components/AppointmentsModal";
+import {
+  AppointmentAlertOverlay,
+  type SnoozeMinutes,
+} from "./components/AppointmentAlertOverlay";
 
 function toGPS(value: GeolocationPosition): GPSPosition {
   return {
@@ -136,9 +140,25 @@ export default function App() {
   const [voice, setVoice] = useState(false);
   const [mapReady, setMapReady] = useState(false);
   const [appointmentsOpen, setAppointmentsOpen] = useState(false);
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<string[]>([]);
   const appointmentsState = useAppointments((alert) => {
-    setToast(`${alert.title}: ${alert.message}`);
+    // Caso o usuário já tenha dispensado este alerta antes, permite reexibir se voltar a disparar
+    setDismissedNotifIds((prev) => prev.filter((id) => id !== alert.id));
   });
+  
+  const activeAlertNotification =
+    appointmentsState.notifications.find(
+      (n) =>
+        !dismissedNotifIds.includes(n.id) &&
+        appointmentsState.appointments.some((a) => a.id === n.appointment_id),
+    ) ?? null;
+
+  const activeAlertAppointment = activeAlertNotification
+    ? appointmentsState.appointments.find(
+        (a) => a.id === activeAlertNotification.appointment_id,
+      )
+    : undefined;
+  
   const map = useRef<MapHandle>(null);
   const app = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLElement>(null);
@@ -1559,6 +1579,33 @@ export default function App() {
             onClose={() => setAppointmentsOpen(false)}
           />
         )}
+
+        <AppointmentAlertOverlay
+          notification={activeAlertNotification}
+          appointment={activeAlertAppointment}
+          busy={appointmentsState.busy}
+          onRouteNow={(appt, notif) => {
+            setDismissedNotifIds((prev) => [...prev, notif.id]);
+            const label =
+              appt.destination_label || appt.destination_name || appt.title;
+            void chooseDestination({
+              name: label,
+              address: label,
+              position: appt.destination,
+            });
+          }}
+          onSnooze={(_appt, notif, minutes: SnoozeMinutes) => {
+            // Na próxima etapa conectaremos ao endpoint POST /api/appointments/{id}/snooze
+            setDismissedNotifIds((prev) => [...prev, notif.id]);
+            setToast(`Alerta adiado por ${minutes} min.`);
+          }}
+          onDismissAndDelete={async (appt, notif) => {
+            setDismissedNotifIds((prev) => [...prev, notif.id]);
+            await appointmentsState.remove(appt.id);
+            setToast("Compromisso dispensado e excluído.");
+          }}
+        />
+        
       </div>
     </div>
   );

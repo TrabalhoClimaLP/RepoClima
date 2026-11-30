@@ -111,12 +111,16 @@ export interface TrafficStatus {
 export interface Appointment {
   id: string;
   title: string;
-  origin: Coordinate;
+  origin?: Coordinate;
+  origin_label?: string;
   destination: Coordinate;
+  destination_label?: string;
+  destination_name?: string; // caso o back-end atual use destination_name
   event_time: string;
   is_outdoor: boolean;
   departure_notified: boolean;
   weather_notified: boolean;
+  snooze_until?: string;
   created_at: string;
 }
 

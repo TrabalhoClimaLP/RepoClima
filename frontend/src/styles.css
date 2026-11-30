@@ -2697,3 +2697,236 @@ button:active:not(:disabled) {
   height: 32px;
   color: #e08d8d;
 }
+
+/* Overlay bloqueante central superior para alertas de compromisso */
+.appt-alert-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(7, 13, 19, 0.8);
+  backdrop-filter: blur(7px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: max(20px, env(safe-area-inset-top)) 16px 24px;
+  overflow-y: auto;
+  animation: apptBackdropFade 0.18s ease-out;
+}
+
+@keyframes apptBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.appt-alert-dialog {
+  width: min(460px, 100%);
+  background: #15212b;
+  border: 1px solid #3f5869;
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  color: #eef5f9;
+  animation: apptAlertDrop 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.appt-alert-dialog.is-departure {
+  border-color: #d9a04a99;
+  background: linear-gradient(180deg, #272219 0%, #15212b 48%);
+}
+
+.appt-alert-dialog.is-rain {
+  border-color: #5ab2e899;
+  background: linear-gradient(180deg, #172b3a 0%, #15212b 48%);
+}
+
+@keyframes apptAlertDrop {
+  from {
+    opacity: 0;
+    transform: translateY(-16px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.appt-alert-header {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+
+.appt-alert-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #203646;
+  color: var(--blue);
+}
+
+.appt-alert-dialog.is-departure .appt-alert-icon {
+  background: #3d301d;
+  color: #f3c16f;
+}
+
+.appt-alert-heading-group {
+  min-width: 0;
+  flex: 1;
+}
+
+.appt-alert-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--blue);
+  margin-bottom: 3px;
+}
+
+.appt-alert-dialog.is-departure .appt-alert-badge {
+  color: #f3c16f;
+}
+
+.appt-alert-heading-group h2 {
+  font-family: Manrope, sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #f5f9fc;
+  word-break: break-word;
+}
+
+.appt-alert-body {
+  margin-top: 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #cde0ec;
+}
+
+.appt-alert-meta {
+  margin-top: 14px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: #0f1820;
+  border: 1px solid #263744;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.appt-alert-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #a9c0cf;
+}
+
+.appt-alert-meta-row svg {
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.appt-alert-actions {
+  margin-top: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.appt-alert-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 14px;
+  border-radius: 13px;
+  font-size: 13px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: transform 0.12s ease, opacity 0.15s ease, background 0.15s ease;
+}
+
+.appt-alert-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.appt-alert-btn.is-primary {
+  background: var(--blue);
+  color: #0d2433;
+}
+
+.appt-alert-btn.is-primary:hover:not(:disabled) {
+  filter: brightness(1.07);
+}
+
+.appt-alert-btn.is-secondary {
+  background: #21323e;
+  border: 1px solid #3c5464;
+  color: #e2eff7;
+}
+
+.appt-alert-btn.is-secondary:hover:not(:disabled) {
+  background: #283c4b;
+}
+
+.appt-alert-btn.is-danger {
+  background: rgba(217, 75, 92, 0.14);
+  border: 1px solid rgba(217, 75, 92, 0.42);
+  color: #f49aa5;
+}
+
+.appt-alert-btn.is-danger:hover:not(:disabled) {
+  background: rgba(217, 75, 92, 0.24);
+}
+
+.appt-alert-snooze-box {
+  padding: 12px;
+  border-radius: 14px;
+  background: #101a22;
+  border: 1px solid #2f4352;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.appt-alert-snooze-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #9bb3c2;
+  text-align: center;
+}
+
+.appt-alert-snooze-options {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+}
+
+.appt-snooze-chip {
+  padding: 8px 4px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #1c2b36;
+  border: 1px solid #354c5c;
+  color: #bfd3e0;
+}
+
+.appt-snooze-chip.active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #0e2636;
+}
