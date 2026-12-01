@@ -92,7 +92,7 @@ func TestSuggestionsShowWhetherPlacesAreOpenOnArrival(t *testing.T) {
 	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &places) != nil || len(places) != 4 {
 		t.Fatalf("status %d: %s", r.Code, r.Body)
 	}
-	want := map[string]string{"Aberta": StatusViavel, "Fechando": StatusFechandoEmBreve, "Fecha antes": StatusFechado, "Sem horario": ""}
+	want := map[string]string{"Aberta": StatusViavel, "Fechando": StatusFechandoEmBreve, "Fecha antes": StatusFechado, "Sem horario": StatusDesconhecido}
 	for _, place := range places {
 		if place.Status != want[place.Name] {
 			t.Errorf("%s: got %q, want %q", place.Name, place.Status, want[place.Name])
@@ -100,9 +100,6 @@ func TestSuggestionsShowWhetherPlacesAreOpenOnArrival(t *testing.T) {
 		if place.DurationS == nil {
 			t.Errorf("%s: missing drive time", place.Name)
 		}
-	}
-	if strings.Contains(r.Body.String(), `"status":""`) {
-		t.Error("a place without hours must have no status field")
 	}
 }
 
@@ -197,4 +194,33 @@ func TestGenericSearchWidensRadiusOnlyWhenItCanFindOpenPlaces(t *testing.T) {
 			t.Fatalf("a wider radius cannot find open places without hours: %v", calls)
 		}
 	})
+}
+
+// Only establishments are labelled "Horário não informado": TomTom streets and
+// POIs that are residential blocks (category 7303, such as "SQN 110") are not.
+func TestOnlyEstablishmentsGetUnknownHours(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"results":[
+			{"type":"POI","position":{"lat":-15.7487,"lon":-47.886},"poi":{"name":"Drogaria sem horario","categorySet":[{"id":7326}]},"address":{"freeformAddress":"CLN 110"}},
+			{"type":"POI","position":{"lat":-15.7488,"lon":-47.886},"poi":{"name":"SQN 110","categorySet":[{"id":7303003}]},"address":{"freeformAddress":"SQN 110"}},
+			{"type":"Street","position":{"lat":-15.7489,"lon":-47.886},"address":{"freeformAddress":"SQN 110 Bloco L"}}
+		]}`)
+	}))
+	defer provider.Close()
+	a := suggestionTestAPI(provider.URL)
+	r := call(t, a.handler(t.TempDir()), "GET", "/api/places/suggest?q=sqn+110&lat=-15.7486&lon=-47.886", "")
+	var places []Place
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &places) != nil || len(places) != 3 {
+		t.Fatalf("status %d: %s", r.Code, r.Body)
+	}
+	got := map[string]string{}
+	for _, p := range places {
+		got[p.Name] = p.Status
+	}
+	want := map[string]string{"Drogaria sem horario": StatusDesconhecido, "SQN 110": "", "SQN 110 Bloco L": ""}
+	for name, status := range want {
+		if got[name] != status {
+			t.Errorf("%s: got %q, want %q", name, got[name], status)
+		}
+	}
 }

@@ -115,6 +115,9 @@ type Place struct {
 	OpeningHours string     `json:"-"`
 	// Opening hours from TomTom suggestions; the status is computed per response.
 	openRanges []openRange
+	// A shop, pharmacy, restaurant… (not a street, block or region): only these
+	// are labelled "Horário não informado" when their hours are unknown.
+	establishment bool
 }
 type RadarFrame struct {
 	Time int64  `json:"time"`
@@ -621,6 +624,13 @@ var siglasDF = map[string]string{
 
 var reBlocoFim = regexp.MustCompile(`(?i),?\s*Bloco [A-Z]\b`)
 
+// OpenStreetMap categories (Nominatim "category") that are establishments;
+// "place", "highway", "building", "landuse" and the like are addresses/regions.
+var establishmentCategories = map[string]bool{
+	"amenity": true, "shop": true, "office": true, "tourism": true,
+	"leisure": true, "healthcare": true, "craft": true, "club": true,
+}
+
 type nominatimItem struct {
 	Name      string            `json:"name"`
 	Display   string            `json:"display_name"`
@@ -628,6 +638,7 @@ type nominatimItem struct {
 	Lon       string            `json:"lon"`
 	OsmType   string            `json:"osm_type"`
 	OsmID     int64             `json:"osm_id"`
+	Category  string            `json:"category"`
 	ExtraTags map[string]string `json:"extratags"`
 }
 
@@ -872,6 +883,9 @@ func (a *API) enrichViability(ctx context.Context, origin Coordinate, places []P
 			desloc = time.Duration(secs * float64(time.Second))
 		}
 		out[i].Status = statusFuncionamento(out[i].OpeningHours, agora, desloc)
+		if out[i].Status == StatusDesconhecido && !out[i].establishment {
+			out[i].Status = "" // an address or a region has no opening hours
+		}
 	}
 	// Ordena do mais próximo para o mais distante.
 	todosComTempo := true
@@ -938,11 +952,12 @@ func (a *API) lookupPlaces(ctx context.Context, q, key string) ([]Place, *places
 				name, _, _ = strings.Cut(v.Display, ",")
 			}
 			places = append(places, Place{
-				ID:           osmID(v.OsmType, v.OsmID),
-				Name:         name,
-				Address:      v.Display,
-				Position:     position,
-				OpeningHours: v.ExtraTags["opening_hours"],
+				ID:            osmID(v.OsmType, v.OsmID),
+				Name:          name,
+				Address:       v.Display,
+				Position:      position,
+				OpeningHours:  v.ExtraTags["opening_hours"],
+				establishment: establishmentCategories[v.Category],
 			})
 		}
 		if len(places) > 0 {

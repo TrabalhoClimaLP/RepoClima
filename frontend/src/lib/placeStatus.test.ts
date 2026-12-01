@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sortPlaces, statusLabel } from "./placeStatus";
+import { hasStatus, sortPlaces, statusLabel } from "./placeStatus";
 import type { Place } from "../types";
 
 const origin = { lat: -15.7486, lon: -47.886 };
@@ -49,6 +49,14 @@ describe("place ranking", () => {
         place("sem horario 200 m", 200),
       ]),
     ).toEqual(["sem horario 200 m", "sem horario 500 m", "fechada 100 m"]);
+  });
+
+  it("shows a status only for establishments, unknown hours included", () => {
+    expect(hasStatus("VIÁVEL")).toBe(true);
+    expect(hasStatus("DESCONHECIDO")).toBe(true);
+    // Addresses and regions come from the server without a status.
+    expect(hasStatus(undefined)).toBe(false);
+    expect(hasStatus("")).toBe(false);
   });
 
   it("says when the hours are unknown", () => {

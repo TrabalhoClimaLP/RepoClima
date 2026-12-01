@@ -109,6 +109,22 @@ const (
 	listSuggestions = 6
 )
 
+// TomTom POIs that are not establishments: residential buildings and blocks
+// (category 7303, where "SQN 110" falls), geographic features, residential
+// entrances and landmarks such as "Superquadra 308 Sul" (7376).
+var nonEstablishment = poiCategory{ids: []int{7303, 8099, 9999, 7376}}
+
+func (c poiCategory) matchesAny(set []struct {
+	ID int `json:"id"`
+}) bool {
+	for _, item := range set {
+		if c.matches(item.ID) {
+			return true
+		}
+	}
+	return false
+}
+
 var bareBuildingName = regexp.MustCompile(`(?i)^(bl(?:oco)?\.?\s+[a-z0-9-]{1,4}|quadra\s+[0-9]+)$`)
 
 // TomTom files some beauty businesses under unrelated categories, such as a
@@ -265,6 +281,8 @@ func (a *API) fetchTomTomCandidates(ctx context.Context, p Coordinate, q, mode s
 			Address:    address,
 			Position:   point,
 			openRanges: result.POI.OpeningHours.openRanges(),
+			establishment: result.Type == "POI" &&
+				!nonEstablishment.matchesAny(result.POI.CategorySet),
 		})
 	}
 	sort.SliceStable(places, func(i, j int) bool {

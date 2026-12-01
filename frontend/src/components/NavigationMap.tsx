@@ -24,7 +24,11 @@ import { distance, formatDistance, formatTime } from "../lib/navigation";
 import { RainAtmosphere } from "./RainAtmosphere";
 import { rainState } from "../lib/rain";
 import { routeTrafficFeatures } from "../lib/traffic";
-import { statusClass, statusLabel } from "../lib/placeStatus";
+import {
+  hasStatus,
+  statusClass,
+  statusLabel,
+} from "../lib/placeStatus";
 import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -614,13 +618,17 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       const bounds = new library.LngLatBounds();
       for (const place of places) {
         const stClass = statusClass(place.status);
+        const known = hasStatus(place.status);
         const stLabel = statusLabel(place.status);
+        const pinLabel = known
+          ? `Ir para ${place.name} (${stLabel})`
+          : `Ir para ${place.name}`;
         const isClosed = stClass === "closed";
 
         const element = document.createElement("button");
         element.type = "button";
         element.className = `place-pin is-${stClass}`;
-        element.setAttribute("aria-label", `Ir para ${place.name} (${stLabel})`);
+        element.setAttribute("aria-label", pinLabel);
 
         if (isClosed) {
           const dot = document.createElement("span");
@@ -641,7 +649,8 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         statusEl.className = `place-pin-status is-${stClass}`;
         statusEl.textContent = stLabel;
 
-        label.append(nameEl, statusEl);
+        label.append(nameEl);
+        if (known) label.append(statusEl);
         element.append(label);
 
         element.addEventListener("click", (event) => {
@@ -659,7 +668,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         );
 
         element.setAttribute("role", "button");
-        element.setAttribute("aria-label", `Ir para ${place.name} (${stLabel})`);
+        element.setAttribute("aria-label", pinLabel);
         bounds.extend([place.position.lon, place.position.lat]);
       }
       if (props.position)

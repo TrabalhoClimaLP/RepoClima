@@ -20,6 +20,10 @@ const classes: Record<PlaceStatus, string> = {
 export const statusLabel = (s?: PlaceStatus | string) =>
   s && s in labels ? labels[s as PlaceStatus] : "Horário não informado";
 
+// The server only sends a status for establishments ("DESCONHECIDO" when their
+// hours are unknown); addresses, streets and regions come without one.
+export const hasStatus = (s?: PlaceStatus | string) => !!s && s in labels;
+
 export const statusClass = (s?: PlaceStatus | string) =>
   s && s in classes ? classes[s as PlaceStatus] : "unknown";
 

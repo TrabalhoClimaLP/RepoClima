@@ -12,7 +12,12 @@ import { MAP_RESULTS, searchPlaces, suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
 import { Modal } from "./Modal";
 import { distance, formatDistance, formatDuration } from "../lib/navigation";
-import { sortPlaces, statusClass, statusLabel } from "../lib/placeStatus";
+import {
+  hasStatus,
+  sortPlaces,
+  statusClass,
+  statusLabel,
+} from "../lib/placeStatus";
 
 export function DestinationSearch({
   center,
@@ -244,7 +249,7 @@ export function DestinationSearch({
                 {place.duration_s != null && (
                   <span>{formatDuration(place.duration_s)} de carro</span>
                 )}
-                {place.status && (
+                {hasStatus(place.status) && (
                   <span className={`status-badge ${statusClass(place.status)}`}>
                     {statusLabel(place.status)}
                   </span>

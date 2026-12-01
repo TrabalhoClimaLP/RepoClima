@@ -94,6 +94,9 @@ func withOpeningStatus(places []Place, now time.Time) []Place {
 			travel = time.Duration(*out[i].DurationS * float64(time.Second))
 		}
 		out[i].Status = statusFromRanges(out[i].openRanges, now, travel)
+		if out[i].Status == "" && out[i].establishment {
+			out[i].Status = StatusDesconhecido
+		}
 	}
 	return out
 }
