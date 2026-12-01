@@ -980,7 +980,9 @@ func (a *API) lookupPlaces(ctx context.Context, q, key string) ([]Place, *places
 	return places, nil
 }
 
-// Nominatim requests are explicit submissions, serialized at <=1 request/second.
+// GET /api/places: busca explícita (lupa) restrita ao DF (#28, #29), com tempo de
+// trajeto e situação de funcionamento na chegada (#30). O Nominatim é consultado
+// em série, no máximo 1 vez por segundo, dentro de lookupPlaces.
 func (a *API) places(w http.ResponseWriter, r *http.Request) {
 	p, err := queryCoordinate(r)
 	if err != nil {
@@ -992,59 +994,14 @@ func (a *API) places(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_query", "Digite entre 3 e 200 caracteres.")
 		return
 	}
-	q = normalizeDFAddress(q) // #28
+	q = normalizeDFAddress(q)
 	key := fmt.Sprintf("%s|%.2f|%.2f", strings.ToLower(q), p.Lat, p.Lon)
-	a.searchMu.Lock()
-	defer a.searchMu.Unlock()
-	if cached, ok := a.placesCache[key]; ok && time.Now().Before(cached.expires) {
-		respond(w, 200, cached.places)
+	found, perr := a.lookupPlaces(r.Context(), q, key)
+	if perr != nil {
+		fail(w, perr.status, perr.code, perr.message)
 		return
 	}
-	if wait := time.Until(a.nextSearch); wait > 0 {
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-r.Context().Done():
-			fail(w, 504, "timeout", "Busca cancelada.")
-			return
-		}
-	}
-	a.nextSearch = time.Now().Add(1100 * time.Millisecond)
-	query := url.Values{"q": {q}, "format": {"jsonv2"}, "limit": {"6"}, "accept-language": {"pt-BR"}, "viewbox": {fmt.Sprintf("%f,%f,%f,%f", max(-180, p.Lon-.3), min(85, p.Lat+.3), min(180, p.Lon+.3), max(-85, p.Lat-.3))}, "bounded": {"0"}}
-	var values []struct {
-		Name    string `json:"name"`
-		Display string `json:"display_name"`
-		Lat     string `json:"lat"`
-		Lon     string `json:"lon"`
-	}
-	if err := a.get(r.Context(), strings.TrimRight(a.geocodingURL, "/")+"/search?"+query.Encode(), &values); err != nil {
-		fail(w, 502, "search_unavailable", "Não foi possível buscar lugares. Tente novamente.")
-		return
-	}
-	places := make([]Place, 0, len(values))
-	for _, v := range values {
-		lat, e1 := strconv.ParseFloat(v.Lat, 64)
-		lon, e2 := strconv.ParseFloat(v.Lon, 64)
-		position := Coordinate{lat, lon}
-		if e1 != nil || e2 != nil || !position.valid() {
-			continue
-		}
-		name := v.Name
-		if name == "" {
-			name, _, _ = strings.Cut(v.Display, ",")
-		}
-		places = append(places, Place{
-			Name:     name,
-			Address:  v.Display,
-			Position: position,
-		})
-	}
-	if len(a.placesCache) > 200 {
-		clear(a.placesCache)
-	}
-	a.placesCache[key] = placeCacheEntry{places, time.Now().Add(10 * time.Minute)}
-	respond(w, 200, places)
+	respond(w, 200, a.enrichViability(r.Context(), p, found))
 }
 
 // ---------- #31: detalhes sob demanda (2ª instância) ----------

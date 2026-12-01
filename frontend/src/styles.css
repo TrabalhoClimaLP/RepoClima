@@ -3062,3 +3062,33 @@ button:active:not(:disabled) {
   border-color: var(--blue);
   color: #0e2636;
 }
+/* Tempo de trajeto e situação do lugar nos resultados da busca (#30). */
+.place-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  margin-top: 2px;
+}
+.status-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.status-badge.open {
+  background: #17402b;
+  color: #7be3a7;
+}
+.status-badge.soon {
+  background: #4a3a14;
+  color: #f2c96b;
+}
+.status-badge.closed {
+  background: #4a1f26;
+  color: #ff8f9d;
+}
+.status-badge.unknown {
+  background: #26323b;
+  color: #a4b3bd;
+}

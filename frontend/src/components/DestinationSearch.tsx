@@ -1,21 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, LocateFixed, MapPin, Search } from "lucide-react";
 import type { Coordinate, Place } from "../types";
-import { searchPlaces } from "../lib/api";
+import { searchPlaces, suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
 import { Modal } from "./Modal";
-import { formatDuration } from "../lib/navigation";
+import { distance, formatDistance, formatDuration } from "../lib/navigation";
 import { statusClass, statusLabel } from "../lib/placeStatus";
 
 export function DestinationSearch({
   center,
   located,
+  locating,
   onChoose,
   onClose,
   onPickMap,
 }: {
   center: Coordinate;
   located: boolean;
+  locating: boolean;
   onChoose: (place: Place) => void;
   onClose: () => void;
   onPickMap: () => void;
@@ -24,41 +26,83 @@ export function DestinationSearch({
   const [results, setResults] = useState<Place[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const controller = useRef<AbortController | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recent = readPlaces("recent").slice(0, 5);
-  useEffect(() => () => controller.current?.abort(), []);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    controller.current?.abort();
-    const request = new AbortController();
-    controller.current = request;
-    setBusy(true);
-    setMessage("");
-    setResults([]);
-    try {
-      const places = await searchPlaces(query.trim(), center, request.signal);
-      if (request.signal.aborted) return;
-      setResults(places);
-      if (!places.length)
-        setMessage(
-          "Nenhum lugar encontrado. Experimente incluir a cidade no endereço.",
+  const lat = center.lat,
+    lon = center.lon;
+  const search = useCallback(
+    async (value: string, explicit = false) => {
+      controller.current?.abort();
+      const request = new AbortController();
+      controller.current = request;
+      setBusy(true);
+      setMessage("");
+      setResults([]);
+      try {
+        // Typing shows quick TomTom suggestions. The magnifier runs the DF search,
+        // which already returns places ordered by travel time and opening status.
+        const places = explicit
+          ? await searchPlaces(value, { lat, lon }, request.signal)
+          : await suggestPlaces(value, { lat, lon }, request.signal);
+        if (request.signal.aborted) return;
+        setResults(
+          explicit
+            ? places
+            : [...places].sort(
+                (a, b) =>
+                  distance({ lat, lon }, a.position) -
+                  distance({ lat, lon }, b.position),
+              ),
         );
-    } catch (e) {
-      if (!request.signal.aborted) setMessage((e as Error).message);
-    } finally {
-      if (!request.signal.aborted) setBusy(false);
-    }
+        if (!places.length)
+          setMessage(
+            explicit
+              ? "Nenhum lugar encontrado. Experimente incluir a cidade no endereço."
+              : "Nenhuma sugestão nessa região. Digite mais detalhes ou busque pela lupa.",
+          );
+      } catch (e) {
+        if (!request.signal.aborted) setMessage((e as Error).message);
+      } finally {
+        if (!request.signal.aborted) setBusy(false);
+      }
+    },
+    [lat, lon],
+  );
+  useEffect(() => {
+    controller.current?.abort();
+    setResults([]);
+    setMessage("");
+    setBusy(false);
+    setActiveIndex(-1);
+    const value = query.trim();
+    if (!composing && !locating && value.length >= 3)
+      timer.current = setTimeout(() => void search(value), 400);
+    return () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      controller.current?.abort();
+    };
+  }, [query, composing, locating, search]);
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (timer.current !== null) clearTimeout(timer.current);
+    if (!composing && !locating && query.trim().length >= 3)
+      void search(query.trim(), true);
   };
   return (
     <Modal title="Para onde vamos?" onClose={onClose} full>
       <div className="search-origin">
         <span className="origin-indicator" />
         <div>
-          <strong>Sua localização</strong>
+          <strong>{located ? "Sua localização" : "Área da busca"}</strong>
           <small>
-            {located
-              ? "Posição encontrada pelo GPS"
-              : "O GPS encontra seu ponto de partida"}
+            {locating
+              ? "Encontrando sua localização…"
+              : located
+                ? "Sugestões perto de você"
+                : "Sugestões perto da área visível do mapa"}
           </small>
         </div>
         <LocateFixed size={18} />
@@ -71,10 +115,39 @@ export function DestinationSearch({
         <input
           id="destination"
           autoFocus
+          data-autofocus
           value={query}
           onChange={(e) => {
+            controller.current?.abort();
+            if (timer.current !== null) clearTimeout(timer.current);
             setQuery(e.target.value);
             setMessage("");
+            setResults([]);
+            setBusy(false);
+            setActiveIndex(-1);
+          }}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={results.length > 0}
+          aria-controls="destination-results"
+          aria-activedescendant={
+            activeIndex >= 0 ? `destination-result-${activeIndex}` : undefined
+          }
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || !results.length) return;
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setActiveIndex((index) =>
+                e.key === "ArrowDown"
+                  ? (index + 1) % results.length
+                  : (index <= 0 ? results.length : index) - 1,
+              );
+            } else if (e.key === "Enter" && activeIndex >= 0) {
+              e.preventDefault();
+              onChoose(results[activeIndex]);
+            }
           }}
           placeholder="Lugar, endereço ou cidade"
           minLength={3}
@@ -83,12 +156,16 @@ export function DestinationSearch({
           autoComplete="off"
           enterKeyHint="search"
         />
-        <button type="submit" aria-label="Buscar destino" disabled={busy}>
+        <button
+          type="submit"
+          aria-label="Buscar destino"
+          disabled={busy || locating}
+        >
           {busy ? <span className="spinner" /> : <Search size={21} />}
         </button>
       </form>
       <p className="search-helper">
-        Digite o destino e toque na lupa para buscar.
+        Digite pelo menos 3 caracteres para ver sugestões. A lupa busca na hora.
       </p>
       {message && (
         <p className="inline-message" role="status">
@@ -100,33 +177,49 @@ export function DestinationSearch({
           Encontrando seu próximo destino…
         </p>
       )}
-      <div className="place-list">
+      <div
+        className="place-list"
+        id="destination-results"
+        role="listbox"
+        aria-label="Sugestões de destino"
+        aria-busy={busy}
+      >
         {results.map((place, i) => (
-          <button className="place-row" key={i} onClick={() => onChoose(place)}>
+          <button
+            type="button"
+            className="place-row"
+            key={i}
+            id={`destination-result-${i}`}
+            role="option"
+            aria-selected={i === activeIndex}
+            onClick={() => onChoose(place)}
+          >
             <span className="place-icon">
               <MapPin size={20} />
             </span>
             <span>
               <strong>{place.name}</strong>
               <small>{place.address}</small>
-              {(place.duration_s != null || place.status) && (
-                <small className="place-meta">
-                  {place.duration_s != null && (
-                    <span>{formatDuration(place.duration_s)}</span>
-                  )}
-                  {place.status && (
-                    <span className={`status-badge ${statusClass(place.status)}`}>
-                      {statusLabel(place.status)}
-                    </span>
-                  )}
-                </small>
-              )}
+              <small className="place-meta">
+                <span>
+                  {formatDistance(distance(center, place.position))}{" "}
+                  {located ? "de você" : "do centro do mapa"}
+                </span>
+                {place.duration_s != null && (
+                  <span>{formatDuration(place.duration_s)} de carro</span>
+                )}
+                {place.status && (
+                  <span className={`status-badge ${statusClass(place.status)}`}>
+                    {statusLabel(place.status)}
+                  </span>
+                )}
+              </small>
             </span>
             <ArrowRight size={18} />
           </button>
         ))}
       </div>
-      {!results.length && !busy && !message && (
+      {!results.length && !busy && !message && query.trim().length < 3 && (
         <>
           <div className="section-heading">
             <span>
@@ -175,6 +268,13 @@ export function DestinationSearch({
       <button className="text-button map-pick-button" onClick={onPickMap}>
         <MapPin size={18} /> Escolher destino no mapa <ArrowRight size={17} />
       </button>
+      <p className="search-attribution">
+        Locais ©{" "}
+        <a href="https://www.tomtom.com/" target="_blank" rel="noreferrer">
+          TomTom
+        </a>
+        {" · "}Distâncias em linha reta
+      </p>
     </Modal>
   );
 }

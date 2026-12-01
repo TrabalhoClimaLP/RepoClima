@@ -2,12 +2,19 @@ export interface Coordinate {
   lat: number;
   lon: number;
 }
-export type PlaceStatus = "open" | "closed" | "unknown" | string;
-
+// Situação do lugar na hora estimada de chegada, calculada pelo back-end (#30).
+export type PlaceStatus =
+  | "ABERTO_24H"
+  | "VIÁVEL"
+  | "FECHANDO_EM_BREVE"
+  | "FECHADO"
+  | "DESCONHECIDO";
 export interface Place {
+  id?: string;
   name: string;
   address: string;
   position: Coordinate;
+  // Só a busca pela lupa (GET /api/places) traz tempo de trajeto e situação.
   duration_s?: number;
   status?: PlaceStatus;
 }
