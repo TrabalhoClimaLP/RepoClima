@@ -41,6 +41,8 @@ func TestStatusUsesArrivalTime(t *testing.T) {
 		{"fecha antes de a pessoa chegar", "Mo-Su 08:00-22:00", tuesday(21, 0), 90 * time.Minute, StatusFechado},
 		{"fechado no sábado", "Mo-Fr 08:00-18:00; Sa off", saturday, 0, StatusFechado},
 		{"sem horário", "", tuesday(10, 0), 0, StatusDesconhecido},
+		{"aberto agora mas fecha exatamente na chegada", "Mo-Su 08:00-22:00", tuesday(21, 30), 30 * time.Minute, StatusFechado},
+		{"fechado agora mas abre antes de a pessoa chegar", "Mo-Su 08:00-22:00", tuesday(7, 40), 30 * time.Minute, StatusViavel},
 	}
 	for _, c := range cases {
 		if got := statusFuncionamento(c.hours, c.now, c.travel); got != c.want {

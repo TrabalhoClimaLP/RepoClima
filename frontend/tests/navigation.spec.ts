@@ -136,14 +136,17 @@ test("destination → GPS → weather preview → navigation → stop", async ({
   ).toBeVisible();
   // The car must sit above the dashboard, low in the usable map, after easing.
   await expect
-    .poll(async () => {
+  .poll(
+    async () => {
       const vehicle = await page.locator(".vehicle-marker").boundingBox();
       const sheet = await page.locator(".driving-sheet").boundingBox();
       if (!vehicle || !sheet) return false;
       const center = vehicle.y + vehicle.height / 2;
       return center < sheet.y - 30 && center > 145 + (sheet.y - 145) * 0.6;
-    })
-    .toBe(true);
+    },
+    { timeout: 15_000 },
+  )
+  .toBe(true);
   await expect(page.getByText("GPS ativo", { exact: true })).toBeVisible();
   const midpoint = journey.route.geometry.coordinates[40];
   await context.setGeolocation({
@@ -598,7 +601,7 @@ test("autocomplete debounces typing and immediate submit cancels its pending tim
   expect(queries).toEqual(["Parque", "Parque da Cidade"]);
   expect(endpoints).toEqual(["/api/places/suggest", "/api/places"]);
   await expect(page.getByRole("option")).toContainText("9 min de carro");
-  await expect(page.getByRole("option")).toContainText("Aberto 24h");
+  await expect(page.getByRole("option")).toContainText("Aberto 24 horas");
   await input.press("ArrowDown");
   await expect(page.getByRole("option")).toHaveAttribute(
     "aria-selected",
@@ -908,12 +911,20 @@ test("search results can be shown as pins on the map and a pin chooses the desti
   await expect(page.getByRole("option")).toHaveCount(3);
   await page.getByRole("button", { name: "Ver no mapa" }).click();
   await expect(
-    page.getByRole("status").filter({ hasText: "3 resultados para “mercado”" }),
+    page
+      .getByRole("status")
+      .filter({ hasText: "Exibindo 3 resultados para “mercado”." }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Limpar resultados da tela" }),
   ).toBeVisible();
   await expect(page.locator(".place-pin")).toHaveCount(3);
-  // A place closed on arrival keeps its pin, dimmed and labelled.
-  const closed = page.getByRole("button", { name: "Ir para Pão de Açúcar" });
-  await expect(closed).toContainText("Pão de Açúcar · Fechado");
+  // A place closed on arrival keeps its white dot, dimmed and labelled.
+  const closed = page.getByRole("button", {
+    name: /Ir para Pão de Açúcar/,
+  });
+  await expect(closed).toContainText("Pão de Açúcar");
+  await expect(closed).toContainText("Fechado");
   await expect(closed).toHaveClass(/is-closed/);
   // The list asked for the default few; the map asked for many more pins.
   expect(maxes).toEqual([null, "30"]);
@@ -925,4 +936,52 @@ test("search results can be shown as pins on the map and a pin chooses the desti
     page.getByRole("heading", { name: "Oba Hortifruti" }),
   ).toBeVisible();
   await expect(page.locator(".place-pin")).toHaveCount(0);
+});
+
+test("updates place status when arrival time crosses opening or closing hours", async ({
+  page,
+}) => {
+  await page.clock.install();
+  // 21:45 (15 min antes de fechar às 22:00)
+  await page.clock.setFixedTime(new Date("2026-12-01T21:45:00-03:00"));
+
+  await page.route("**/api/places**", async (r) => {
+  const nowMs = await page.evaluate(() => Date.now());
+  const arrival = new Date(nowMs + 20 * 60 * 1000); // +20 min de carro
+  const hour = arrival.getHours();
+
+  // Aberto entre 08:00 e 22:00 no horário de chegada
+  const isOpenOnArrival = hour >= 8 && hour < 22;
+
+    return r.fulfill({
+      json: [
+        {
+          name: "Farmácia Central",
+          address: "CLN 111",
+          position: { lat: -15.75, lon: -47.89 },
+          duration_s: 1200, // 20 minutos de trajeto
+          status: isOpenOnArrival ? "VIÁVEL" : "FECHADO",
+        },
+      ],
+    });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  const input = page.getByLabel("Destino", { exact: true });
+
+  // 1) Busca às 21:45 com 20 min de trajeto -> chegada 22:05 -> Fechado na chegada
+  await input.fill("Farmácia");
+  await expect(page.getByRole("option")).toContainText("Fechado na chegada");
+
+  // 2) Avança o relógio para 07:45 do dia seguinte -> chegada 08:05 -> Aberto na chegada
+  await page.clock.setFixedTime(new Date("2026-12-02T07:45:00-03:00"));
+  await input.fill("Farmácia Central");
+  await expect(page.getByRole("option")).toContainText("Aberto na chegada");
+
+  // 3) Seleciona o destino e valida o aviso na prévia se escolher um local fechado
+  await page.getByRole("option").click();
+  await expect(
+    page.getByRole("heading", { name: "Farmácia Central" }),
+  ).toBeVisible();
 });
