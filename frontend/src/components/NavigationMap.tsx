@@ -51,6 +51,8 @@ interface Props {
   trafficReport: TrafficReport | null;
   onTrafficError: () => void;
   onChoosePoint: (place: Place) => void;
+  // Search results shown as pins on the home map; tapping one chooses it.
+  placeResults: Place[];
   picking: boolean;
   onMapReady: () => void;
   onError: (message: string) => void;
@@ -58,6 +60,7 @@ interface Props {
 }
 const empty = { type: "FeatureCollection" as const, features: [] };
 const carMarkup = `<div class="vehicle-ground"></div><div class="vehicle-model"><svg viewBox="0 0 64 92" fill="none" aria-hidden="true"><path d="M10 32 17 10Q19 5 25 5h14q6 0 8 5l7 22 3 41q0 8-7 10H14Q7 81 7 73Z" fill="#0c1a25" stroke="#a2dfff" stroke-width="2"/><path d="m15 33 6-20h22l6 20 3 34H12Z" fill="#46b9f3"/><path d="m20 24 4-10h16l4 10-4 5H24Z" fill="#163a50"/><path d="m20 30 4 4h16l4-4 3 25H17Z" fill="#8bd8ff"/><path d="m17 58 7-7h16l7 7 1 9H16Z" fill="#173d55"/><path d="M12 69h40v9H12Z" fill="#228bbf"/><path d="M13 72h10m18 0h10" stroke="#ff7877" stroke-width="4" stroke-linecap="round"/><path d="M26 76h12" stroke="#daedfa" stroke-width="3"/><path d="M8 36H4m52 0h4" stroke="#a2dfff" stroke-width="4" stroke-linecap="round"/><path d="M14 81h36" stroke="#152c3c" stroke-width="4" stroke-linecap="round"/></svg></div>`;
+const pinMarkup = `<svg viewBox="0 0 28 40" aria-hidden="true"><path d="M14 1C7 1 1.5 6.4 1.5 13.3 1.5 22.6 14 39 14 39s12.5-16.4 12.5-25.7C26.5 6.4 21 1 14 1Z" fill="#ea4335" stroke="#a52714" stroke-width="1.5"/><circle cx="14" cy="13.5" r="4.8" fill="#7b1c10"/></svg>`;
 const rainMarkup = `<svg viewBox="0 0 40 38" fill="none" aria-hidden="true"><path d="M9 25a8 8 0 0 1 0-16 11 11 0 0 1 20-1 8.5 8.5 0 0 1 1 17" fill="#294d65" stroke="#c4e9ff" stroke-width="1.8" stroke-linecap="round"/><g class="cloud-rain-drops" stroke="#74d0ff" stroke-width="2" stroke-linecap="round"><path d="m13 24-2 6m10-6-2 6m10-6-2 6"/></g></svg>`;
 
 // Only the common Mapbox/MapLibre API is used below, keeping the no-key fallback
@@ -69,6 +72,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
     const marker = useRef<mapboxgl.Marker | null>(null);
     const weatherPopup = useRef<mapboxgl.Popup | null>(null);
     const weatherMarkers = useRef<mapboxgl.Marker[]>([]);
+    const placeMarkers = useRef<mapboxgl.Marker[]>([]);
     const heading = useRef(0);
     const engine = useRef<typeof mapboxgl | null>(null);
     const latest = useRef(props);
@@ -597,6 +601,62 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         weatherMarkers.current.push(weatherMarker);
       }
     }, [ready, props.weatherPoints, props.screen]);
+
+    useEffect(() => {
+      const m = map.current,
+        library = engine.current;
+      if (!ready || !m || !library) return;
+      placeMarkers.current.forEach((placeMarker) => placeMarker.remove());
+      placeMarkers.current = [];
+      const places = props.screen === "home" ? props.placeResults : [];
+      if (!places.length) return;
+      const bounds = new library.LngLatBounds();
+      for (const place of places) {
+        const element = document.createElement("button");
+        element.type = "button";
+        element.className = "place-pin";
+        element.setAttribute("aria-label", `Ir para ${place.name}`);
+        element.innerHTML = pinMarkup;
+        const label = document.createElement("span");
+        label.className = "place-pin-label";
+        label.textContent = place.name;
+        element.append(label);
+        element.addEventListener("click", (event) => {
+          event.stopPropagation();
+          latest.current.onChoosePoint(place);
+        });
+        placeMarkers.current.push(
+          new library.Marker({ element, anchor: "bottom" })
+            .setLngLat([place.position.lon, place.position.lat])
+            .addTo(m),
+        );
+        // Marker() turns the element into an image called "Map marker"; the pin
+        // is a button that chooses this place.
+        element.setAttribute("role", "button");
+        element.setAttribute("aria-label", `Ir para ${place.name}`);
+        bounds.extend([place.position.lon, place.position.lat]);
+      }
+      if (props.position)
+        bounds.extend([props.position.lon, props.position.lat]);
+      // Like a maps search: frame every result and stop following the GPS.
+      follow.current = false;
+      setFollowing(false);
+      const height = container.current?.clientHeight ?? 800;
+      m.fitBounds(bounds, {
+        // Leave room above the pins for the top bar, the results banner and
+        // the weather card, and below them for the home sheet.
+        padding: {
+          top: 250,
+          bottom: Math.min(height * 0.42, 330),
+          left: 60,
+          right: 60,
+        },
+        pitch: 0,
+        maxZoom: 16,
+        duration: reducedMotion ? 0 : 800,
+      });
+      // The GPS position is read once for the framing, not on every update.
+    }, [ready, props.placeResults, props.screen]);
 
     useEffect(() => {
       const m = map.current;

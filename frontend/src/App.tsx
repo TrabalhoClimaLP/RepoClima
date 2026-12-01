@@ -135,6 +135,11 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [online, setOnline] = useState(navigator.onLine);
   const [picking, setPicking] = useState(false);
+  // Search results the user chose to see as pins on the map.
+  const [mapResults, setMapResults] = useState<{
+    places: Place[];
+    query: string;
+  } | null>(null);
   const [progressM, setProgressM] = useState(0);
   const [gpsProblem, setGPSProblem] = useState("");
   const [trackingEpoch, setTrackingEpoch] = useState(0);
@@ -384,6 +389,7 @@ export default function App() {
   };
   const chooseDestination = async (place: Place) => {
     setSearchOpen(false);
+    setMapResults(null);
     setLibrary(null);
     setPicking(false);
     setDestination(place);
@@ -774,6 +780,7 @@ export default function App() {
           onTrafficError={() => traffic.setError(true)}
           picking={picking}
           onChoosePoint={(place) => void chooseDestination(place)}
+          placeResults={picking ? [] : (mapResults?.places ?? [])}
           onMapReady={() => setMapReady(true)}
           onError={setError}
           onRadarError={() => setRadarError(true)}
