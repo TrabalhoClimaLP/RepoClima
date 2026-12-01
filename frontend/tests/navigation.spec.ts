@@ -893,6 +893,8 @@ test("search results can be shown as pins on the map and a pin chooses the desti
       name: "Pão de Açúcar",
       address: "CLN 210",
       position: { lat: -15.735, lon: -47.86 },
+      duration_s: 600,
+      status: "FECHADO",
     },
   ];
   const maxes: (string | null)[] = [];
@@ -909,6 +911,10 @@ test("search results can be shown as pins on the map and a pin chooses the desti
     page.getByRole("status").filter({ hasText: "3 resultados para “mercado”" }),
   ).toBeVisible();
   await expect(page.locator(".place-pin")).toHaveCount(3);
+  // A place closed on arrival keeps its pin, dimmed and labelled.
+  const closed = page.getByRole("button", { name: "Ir para Pão de Açúcar" });
+  await expect(closed).toContainText("Pão de Açúcar · Fechado");
+  await expect(closed).toHaveClass(/is-closed/);
   // The list asked for the default few; the map asked for many more pins.
   expect(maxes).toEqual([null, "30"]);
   await expect(
