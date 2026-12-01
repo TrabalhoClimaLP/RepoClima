@@ -564,7 +564,7 @@ test("autocomplete debounces typing and immediate submit cancels its pending tim
   await expect.poll(() => queries.length).toBe(2);
   await page.clock.runFor(600);
   expect(queries).toEqual(["Parque", "Parque da Cidade"]);
-  expect(endpoints).toEqual(["/api/places/suggest", "/api/places/suggest"]);
+  expect(endpoints).toEqual(["/api/places/suggest", "/api/places"]);
   await input.press("ArrowDown");
   await expect(page.getByRole("option")).toHaveAttribute(
     "aria-selected",

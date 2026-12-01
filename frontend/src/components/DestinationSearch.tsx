@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, Clock3, LocateFixed, MapPin, Search } from "lucide-react";
 import type { Coordinate, Place } from "../types";
-import { suggestPlaces } from "../lib/api";
+import { searchPlaces, suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
 import { Modal } from "./Modal";
 import { distance, formatDistance } from "../lib/navigation";
@@ -41,19 +41,20 @@ export function DestinationSearch({
       setMessage("");
       setResults([]);
       try {
-        const places = await suggestPlaces(
-          value,
-          { lat, lon },
-          request.signal,
-          explicit,
-        );
+        // Typing shows quick TomTom suggestions. The magnifier runs the DF search,
+        // which already returns places ordered by travel time and opening status.
+        const places = explicit
+          ? await searchPlaces(value, { lat, lon }, request.signal)
+          : await suggestPlaces(value, { lat, lon }, request.signal);
         if (request.signal.aborted) return;
         setResults(
-          [...places].sort(
-            (a, b) =>
-              distance({ lat, lon }, a.position) -
-              distance({ lat, lon }, b.position),
-          ),
+          explicit
+            ? places
+            : [...places].sort(
+                (a, b) =>
+                  distance({ lat, lon }, a.position) -
+                  distance({ lat, lon }, b.position),
+              ),
         );
         if (!places.length)
           setMessage(
