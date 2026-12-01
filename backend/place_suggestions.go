@@ -98,15 +98,149 @@ func (c poiCategory) set() string {
 	return strings.Join(ids, ",")
 }
 
-// maxSuggestions is how many nearby places are kept per query, enough to fill
-// the map with pins; TomTom is asked for more because some are filtered out.
-const maxSuggestions = 30
+// maxSuggestions is how many nearby candidates are evaluated for travel time
+// and opening status; TomTom is asked for up to 100 so open places further
+// away are still found when nearby shops are closed.
+const (
+	maxSuggestions   = 60
+	targetOpenPlaces = 15
+)
 
 var bareBuildingName = regexp.MustCompile(`(?i)^(bl(?:oco)?\.?\s+[a-z0-9-]{1,4}|quadra\s+[0-9]+)$`)
 
 // TomTom files some beauty businesses under unrelated categories, such as a
 // hair salon tagged as a pharmacy. None of our categories is a beauty one.
 var beautyBusinessName = regexp.MustCompile(`(?i)\b(hair|cabeleireir[oa]s?|sal[aã]o|barbearia|est[eé]tica|nails?|unhas|maquiagem|make ?up|consultora)\b`)
+
+func openingStatusRank(status string) int {
+	switch status {
+	case StatusAberto24h, StatusViavel:
+		return 0
+	case StatusFechandoEmBreve:
+		return 1
+	case "":
+		return 2
+	case StatusFechado:
+		return 3
+	default:
+		return 2
+	}
+}
+
+func sortPlacesByAvailability(places []Place, origin Coordinate) []Place {
+	sort.SliceStable(places, func(i, j int) bool {
+		ri, rj := openingStatusRank(places[i].Status), openingStatusRank(places[j].Status)
+		if ri != rj {
+			return ri < rj
+		}
+		if places[i].DurationS != nil && places[j].DurationS != nil && *places[i].DurationS != *places[j].DurationS {
+			return *places[i].DurationS < *places[j].DurationS
+		}
+		return distance(origin, places[i].Position) < distance(origin, places[j].Position)
+	})
+	return places
+}
+
+func countOpenPlaces(places []Place) int {
+	n := 0
+	for _, pl := range places {
+		if pl.Status == StatusAberto24h || pl.Status == StatusViavel {
+			n++
+		}
+	}
+	return n
+}
+
+func (a *API) fetchTomTomCandidates(ctx context.Context, p Coordinate, q, mode string, category poiCategory, generic bool, radius float64) ([]Place, error) {
+	s := a.suggestions
+	query := url.Values{
+		"key":          {s.key},
+		"lat":          {fmt.Sprint(p.Lat)},
+		"lon":          {fmt.Sprint(p.Lon)},
+		"limit":        {"100"},
+		"language":     {"pt-BR"},
+		"countrySet":   {"BR"},
+		"openingHours": {"nextSevenDays"},
+	}
+	if radius > 0 {
+		query.Set("radius", fmt.Sprint(radius))
+	}
+	path := "/search/2/search/" + url.PathEscape(q) + ".json"
+	if generic {
+		path = "/search/2/nearbySearch/.json"
+		query.Set("categorySet", category.set())
+	} else {
+		query.Set("typeahead", fmt.Sprint(mode != "search"))
+	}
+	var data struct {
+		Results []struct {
+			Type     string      `json:"type"`
+			Position *Coordinate `json:"position"`
+			POI      struct {
+				OpeningHours *tomtomOpeningHours `json:"openingHours"`
+				Name         string              `json:"name"`
+				CategorySet  []struct {
+					ID int `json:"id"`
+				} `json:"categorySet"`
+			} `json:"poi"`
+			Address struct {
+				FreeformAddress string `json:"freeformAddress"`
+			} `json:"address"`
+		} `json:"results"`
+	}
+	if err := a.get(ctx, s.url+path+"?"+query.Encode(), &data); err != nil || data.Results == nil {
+		return nil, fmt.Errorf("tomtom search failed: %w", err)
+	}
+	places := make([]Place, 0, len(data.Results))
+	seen := make(map[string]bool)
+	for _, result := range data.Results {
+		if result.Position == nil || !result.Position.valid() {
+			continue
+		}
+		point := *result.Position
+		if radius > 0 && distance(p, point) > radius {
+			continue
+		}
+		name := strings.TrimSpace(result.POI.Name)
+		if generic {
+			allowed := false
+			for _, c := range result.POI.CategorySet {
+				if category.matches(c.ID) {
+					allowed = true
+					break
+				}
+			}
+			if result.Type != "POI" || !allowed || bareBuildingName.MatchString(name) || beautyBusinessName.MatchString(name) {
+				continue
+			}
+		}
+		address := strings.TrimSpace(result.Address.FreeformAddress)
+		if name == "" {
+			name = address
+		}
+		if name == "" {
+			continue
+		}
+		id := fmt.Sprintf("%s|%.6f|%.6f", name, point.Lat, point.Lon)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		places = append(places, Place{
+			Name:       name,
+			Address:    address,
+			Position:   point,
+			openRanges: result.POI.OpeningHours.openRanges(),
+		})
+	}
+	sort.SliceStable(places, func(i, j int) bool {
+		return distance(p, places[i].Position) < distance(p, places[j].Position)
+	})
+	if len(places) > maxSuggestions {
+		places = places[:maxSuggestions]
+	}
+	return places, nil
+}
 
 func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	p, err := queryCoordinate(r)
@@ -154,7 +288,8 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 	key := fmt.Sprintf("%s|%.4f|%.4f", cacheQuery, p.Lat, p.Lon)
 	if cached, ok := s.cache[key]; ok && time.Now().Before(cached.expires) {
-		respond(w, 200, withOpeningStatus(cached.places[:min(limit, len(cached.places))], time.Now()))
+		ranked := sortPlacesByAvailability(withOpeningStatus(cached.places, time.Now()), p)
+		respond(w, 200, ranked[:min(limit, len(ranked))])
 		return
 	}
 	if wait := time.Until(s.next); wait > 0 {
@@ -174,39 +309,11 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	} else if mode == "search" {
 		radius = 0
 	}
-	query := url.Values{"key": {s.key}, "lat": {fmt.Sprint(p.Lat)}, "lon": {fmt.Sprint(p.Lon)}, "limit": {"50"}, "language": {"pt-BR"}, "countrySet": {"BR"}}
-	query.Set("openingHours", "nextSevenDays")
-	if radius > 0 {
-		query.Set("radius", fmt.Sprint(radius))
-	}
-	path := "/search/2/search/" + url.PathEscape(q) + ".json"
-	if generic {
-		path = "/search/2/nearbySearch/.json"
-		query.Set("categorySet", category.set())
-	} else {
-		query.Set("typeahead", fmt.Sprint(mode != "search"))
-	}
-	var data struct {
-		Results []struct {
-			Type     string      `json:"type"`
-			Position *Coordinate `json:"position"`
-			POI      struct {
-				OpeningHours *tomtomOpeningHours `json:"openingHours"`
-				Name         string              `json:"name"`
-				CategorySet  []struct {
-					ID int `json:"id"`
-				} `json:"categorySet"`
-			} `json:"poi"`
-			Address struct {
-				FreeformAddress string `json:"freeformAddress"`
-			} `json:"address"`
-		} `json:"results"`
-	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
-	err = a.get(ctx, s.url+path+"?"+query.Encode(), &data)
-	if err != nil || data.Results == nil {
-		// Do not return upstream errors: their URLs contain the API credential.
+	places, err := a.fetchTomTomCandidates(ctx, p, q, mode, category, generic, radius)
+	if err != nil {
 		if ctx.Err() != nil {
 			fail(w, 504, "timeout", "A busca demorou demais. Tente novamente.")
 		} else {
@@ -214,53 +321,19 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	places := make([]Place, 0, 6)
-	seen := make(map[string]bool)
-	for _, result := range data.Results {
-		if result.Position == nil || !result.Position.valid() {
-			continue
+
+	// Se uma busca genérica retornou poucos locais abertos no raio inicial,
+	// amplia o raio uma vez para alcançar estabelecimentos abertos mais distantes.
+	if generic && radius > 0 && radius < 20000 && countOpenPlaces(withOpeningStatus(places, time.Now())) < targetOpenPlaces {
+		expandedRadius := min(radius*3, 20000.0)
+		if expanded, expErr := a.fetchTomTomCandidates(ctx, p, q, mode, category, generic, expandedRadius); expErr == nil && len(expanded) > len(places) {
+			places = expanded
 		}
-		point := *result.Position
-		if radius > 0 && distance(p, point) > radius {
-			continue
-		}
-		name := strings.TrimSpace(result.POI.Name)
-		if generic {
-			allowed := false
-			for _, c := range result.POI.CategorySet {
-				if category.matches(c.ID) {
-					allowed = true
-					break
-				}
-			}
-			// Reject misclassified building labels rather than presenting them as shops.
-			if result.Type != "POI" || !allowed || bareBuildingName.MatchString(name) || beautyBusinessName.MatchString(name) {
-				continue
-			}
-		}
-		address := strings.TrimSpace(result.Address.FreeformAddress)
-		if name == "" {
-			name = address
-		}
-		if name == "" {
-			continue
-		}
-		id := fmt.Sprintf("%s|%.6f|%.6f", name, point.Lat, point.Lon)
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		places = append(places, Place{Name: name, Address: address, Position: point, openRanges: result.POI.OpeningHours.openRanges()})
 	}
-	sort.SliceStable(places, func(i, j int) bool { return distance(p, places[i].Position) < distance(p, places[j].Position) })
-	if len(places) > maxSuggestions {
-		places = places[:maxSuggestions]
-	}
+
 	if len(s.cache) >= 200 {
 		clear(s.cache)
 	}
-	// One OSRM /table call gives the drive to every place, so the status says
-	// whether each one is open on arrival. Without it the status uses now.
 	dests := make([]Coordinate, len(places))
 	for i, place := range places {
 		dests[i] = place.Position
@@ -276,5 +349,6 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 	cancelTravel()
 	s.cache[key] = placeCacheEntry{places: places, expires: time.Now().Add(10 * time.Minute)}
-	respond(w, 200, withOpeningStatus(places[:min(limit, len(places))], time.Now()))
+	ranked := sortPlacesByAvailability(withOpeningStatus(places, time.Now()), p)
+	respond(w, 200, ranked[:min(limit, len(ranked))])
 }
