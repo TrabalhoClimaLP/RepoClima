@@ -50,7 +50,7 @@ func TestSuggestionsRestrictLocalityNormalizeAndCache(t *testing.T) {
 		if q.Get("lat") != "-15.7939" || q.Get("lon") != "-47.8828" || q.Get("radius") != "5000" || q.Get("limit") != "20" || q.Get("key") != "test-search-key" {
 			t.Error("missing category, region, location or credential")
 		}
-		if !strings.HasPrefix(r.UserAgent(), "RepoClima/") {
+		if !strings.HasPrefix(r.UserAgent(), "Paondi/") {
 			t.Error("missing provider identification")
 		}
 		near := suggestionFeature("Oba Hortifruti", -47.883, -15.794)

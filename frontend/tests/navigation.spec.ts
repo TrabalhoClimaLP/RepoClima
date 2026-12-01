@@ -650,7 +650,7 @@ test("drawer clears only history and restores persisted layer preferences", asyn
   }, destination);
   await page.goto("/");
   await page.getByRole("button", { name: "Abrir menu" }).click();
-  const menu = page.getByRole("dialog", { name: "Menu do RepoClima" });
+  const menu = page.getByRole("dialog", { name: "Menu do Paondi?" });
   await expect(menu).toBeVisible();
   await menu.getByRole("button", { name: "Limpar histórico" }).click();
   await expect(
@@ -702,7 +702,7 @@ test("home and destination sheets collapse without hiding their primary actions"
   // In short Safari viewports map controls must not cover the menu trigger.
   await page.getByRole("button", { name: "Abrir menu" }).click();
   await expect(
-    page.getByRole("dialog", { name: "Menu do RepoClima" }),
+    page.getByRole("dialog", { name: "Menu do Paondi?" }),
   ).toBeVisible();
   await page
     .getByRole("dialog")

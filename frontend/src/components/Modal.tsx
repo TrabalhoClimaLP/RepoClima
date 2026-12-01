@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
-import { ArrowLeft, X } from "lucide-react";
+import { ArrowLeft, Binoculars, X } from "lucide-react";
 export function Modal({
   title,
   onClose,
@@ -41,7 +41,7 @@ export function Modal({
           </button>
           <h2>{title}</h2>
           <span className="brand-mark small">
-            r<span>c</span>
+            <Binoculars size={18} strokeWidth={2.2} />
           </span>
         </header>
         {children}
