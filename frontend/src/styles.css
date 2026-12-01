@@ -3464,3 +3464,9 @@ button:active:not(:disabled) {
 .trip-traffic-delay {
   color: #e6b455;
 }
+/* Avisos (por exemplo, nenhuma rota seca) em amarelo; confirmações seguem verdes. */
+.toast.is-warning {
+  background: #4a3a14f2;
+  border-color: #c9a24a;
+  color: #f5dfa8;
+}

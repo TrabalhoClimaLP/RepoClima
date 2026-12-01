@@ -301,7 +301,9 @@ func TestAvoidRainAndClosurePrioritizesOpenRoadOverDryClosedRoad(t *testing.T) {
 	}
 }
 
-func TestAvoidRainFollowsTwoSourceConsensus(t *testing.T) {
+// O MET Norway não vota sobre a chuva: com ou sem ele confirmar, a chuva do
+// Open-Meteo na rota mais rápida faz o app desviar para a alternativa seca.
+func TestAvoidRainFollowsOpenMeteoWithoutMetNorwayVoting(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 	recentAt := now.Add(-5 * time.Minute).Unix()
 	hour := now.Truncate(time.Hour)
@@ -345,8 +347,8 @@ func TestAvoidRainFollowsTwoSourceConsensus(t *testing.T) {
 		wantAvoided   bool
 		wantConsensus string
 	}{
-		{"divergência não desvia da rota mais rápida", false, 400, 0, false, consensusSplit},
-		{"consenso de chuva desvia para alternativa seca", true, 520, 1, true, consensusAgree},
+		{"MET Norway seco não impede o desvio", false, 520, 1, true, consensusOne},
+		{"MET Norway com chuva desvia igual", true, 520, 1, true, consensusOne},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			met := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

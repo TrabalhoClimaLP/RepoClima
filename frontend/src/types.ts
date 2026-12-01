@@ -35,7 +35,7 @@ export interface WeatherData {
   is_day: boolean;
   at: string;
   source: string;
-  // Fontes que opinaram sobre a chuva e o resultado do consenso do backend.
+  // Fontes que opinaram sobre a chuva: a previsão e, quando há radar, RainViewer.
   rain_sources?: string[];
   rain_consensus?: "agree" | "disagree" | "single";
 }

@@ -111,8 +111,8 @@ func (a *API) weatherPool(ctx context.Context, points []WeatherSample) []Weather
 }
 func weatherKey(p Coordinate) string { return fmt.Sprintf("%.4f,%.4f", p.Lat, p.Lon) }
 
-// Consulta as duas fontes em paralelo e guarda no cache o resultado consolidado.
-// Se uma falhar ou estourar o tempo, a outra responde sozinha.
+// Consulta os dois modelos e o radar em paralelo e guarda no cache o resultado
+// consolidado. Se uma fonte falhar ou estourar o tempo, as outras respondem.
 func (a *API) weatherBatch(ctx context.Context, points []Coordinate) []WeatherSample {
 	result := make([]WeatherSample, len(points))
 	for i, p := range points {
@@ -122,14 +122,16 @@ func (a *API) weatherBatch(ctx context.Context, points []Coordinate) []WeatherSa
 	defer cancel()
 	var primary []*WeatherData
 	var second []*metHour
+	var radar []radarObs
 	var sources sync.WaitGroup
-	sources.Add(2)
+	sources.Add(3)
 	go func() { defer sources.Done(); primary = a.openMeteoBatch(child, points) }()
 	go func() { defer sources.Done(); second = a.metNorwayBatch(child, points) }()
+	go func() { defer sources.Done(); radar = a.radarRainBatch(child, points) }()
 	sources.Wait()
 	now := time.Now()
 	for i := range points {
-		data := consolidate(primary[i], second[i], now)
+		data := consolidate(primary[i], second[i], radar[i], now)
 		if data == nil {
 			continue
 		}

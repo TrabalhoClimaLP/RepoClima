@@ -10,6 +10,7 @@ import {
   Bookmark,
   CalendarClock,
   Check,
+  TriangleAlert,
   ChevronRight,
   Clock3,
   CloudRain,
@@ -128,7 +129,8 @@ export default function App() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [radar, setRadar] = useState<Radar | null>(null);
   const [radarIndex, setRadarIndex] = useState(-1);
-  const [avoidRain, setAvoidRain] = useState(initialState.filters.avoidRain);
+  // "Evitar chuva" always starts off; it is a choice for one trip, not a setting.
+  const [avoidRain, setAvoidRain] = useState(false);
   const [radarVisible, setRadarVisible] = useState(
     initialState.filters.radarVisible,
   );
@@ -142,7 +144,11 @@ export default function App() {
   const [radarBusy, setRadarBusy] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [toast, setToast] = useState("");
+  // A toast is a confirmation (green) unless marked as a warning (yellow).
+  const [toastState, setToastState] = useState({ text: "", warning: false });
+  const toast = toastState.text;
+  const setToast = (text: string, warning = false) =>
+    setToastState({ text, warning });
   const [online, setOnline] = useState(navigator.onLine);
   const [picking, setPicking] = useState(false);
   // Search results the user chose to see as pins on the map.
@@ -598,6 +604,8 @@ export default function App() {
             : result.route_selection?.rain_points === 0
               ? "Rota livre de chuva selecionada."
               : "Sem alternativa seca disponível; mantendo menor exposição à chuva.",
+          !result.route_selection?.avoided_rain &&
+            (result.route_selection?.rain_points ?? 0) > 0,
         );
       }
     } catch (e) {
@@ -1315,7 +1323,7 @@ export default function App() {
                   {aheadHazard === "low_visibility"
                     ? "Visibilidade reduzida à frente"
                     : aheadHazard === "storm"
-                      ? "Trovoadas no caminho"
+                      ? "Tempestade no caminho"
                       : aheadHazard === "rain"
                         ? "Chuva no caminho"
                         : weatherUnknown
@@ -1324,7 +1332,7 @@ export default function App() {
                 </strong>
                 <span>
                   {ahead
-                    ? `${formatDistance(Math.max(0, ahead.distance_m - progressM))} à frente${ahead.weather?.raining ? ` · ${ahead.weather.precipitation_mm.toLocaleString("pt-BR")} mm no intervalo` : ""}`
+                    ? `${formatDistance(Math.max(0, ahead.distance_m - progressM))} à frente${ahead.weather?.raining && ahead.weather.precipitation_mm > 0 ? ` · ${ahead.weather.precipitation_mm.toLocaleString("pt-BR")} mm no intervalo` : ""}`
                     : "Radar no mapa · condições atuais do modelo"}
                 </span>
               </div>
@@ -1462,8 +1470,15 @@ export default function App() {
           </div>
         )}
         {toast && (
-          <div className="toast" role="status">
-            <Check size={17} />
+          <div
+            className={`toast ${toastState.warning ? "is-warning" : ""}`}
+            role="status"
+          >
+            {toastState.warning ? (
+              <TriangleAlert size={17} />
+            ) : (
+              <Check size={17} />
+            )}
             {toast}
           </div>
         )}
@@ -1742,8 +1757,10 @@ export default function App() {
                 <strong>Clima e radar são dados diferentes</strong>O radar
                 RainViewer mostra chuva observada. Temperatura, precipitação e
                 visibilidade nos pontos do trajeto são condições atuais do
-                modelo Open-Meteo, sem previsão na chegada. A chuva só é
-                indicada quando Open-Meteo e MET Norway concordam.
+                modelo Open-Meteo, sem previsão na chegada. A chuva e a sua
+                intensidade vêm do radar no ponto, a mesma imagem do mapa; sem
+                radar, vale o Open-Meteo. O MET Norway só entra quando o
+                Open-Meteo não responde.
               </p>
             </div>
             <div className="about-row">

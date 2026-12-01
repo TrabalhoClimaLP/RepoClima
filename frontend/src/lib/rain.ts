@@ -20,7 +20,8 @@ export function rainState(
   return weather.raining ? "rain" : "dry";
 }
 
-// Aviso para o motorista. Trovoada e visibilidade baixa são avisos próprios e
+// Aviso para o motorista. Tempestade (trovoada prevista ou radar vermelho) e
+// visibilidade baixa são avisos próprios e
 // não são apresentados como chuva.
 export function hazard(
   weather: WeatherData | null | undefined,

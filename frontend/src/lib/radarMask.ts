@@ -79,7 +79,9 @@ const blueScale: [number, number, number, number][] = [
   [255, 170, 255, 0.97],
   [255, 255, 255, 1],
 ];
-const RAIN_MIN_STRENGTH = 0.07; // primeiro azul da escala (15 dBZ)
+// A partir do bege claro (cerca de 10 dBZ), chuva fraca ou garoa: o mesmo
+// limite que o servidor usa para dizer que chove (backend/weather_radar.go).
+const RAIN_MIN_STRENGTH = 0.025;
 export function radarColorStrength(
   r: number,
   g: number,
@@ -96,7 +98,7 @@ export function radarColorStrength(
       strength = intensity;
     }
   }
-  // Os tons bege da escala ficam abaixo de 15 dBZ: eco fraco, não chuva.
+  // Os cinzas no início da escala são eco fraco que não chega ao chão.
   if (strength < RAIN_MIN_STRENGTH) return 0;
   return (strength * alpha) / 255;
 }
