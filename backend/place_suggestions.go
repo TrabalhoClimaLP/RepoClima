@@ -99,6 +99,10 @@ func (c poiCategory) set() string {
 
 var bareBuildingName = regexp.MustCompile(`(?i)^(bl(?:oco)?\.?\s+[a-z0-9-]{1,4}|quadra\s+[0-9]+)$`)
 
+// TomTom files some beauty businesses under unrelated categories, such as a
+// hair salon tagged as a pharmacy. None of our categories is a beauty one.
+var beautyBusinessName = regexp.MustCompile(`(?i)\b(hair|cabeleireir[oa]s?|sal[aã]o|barbearia|est[eé]tica|nails?|unhas|maquiagem|make ?up|consultora)\b`)
+
 func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	p, err := queryCoordinate(r)
 	if err != nil {
@@ -213,7 +217,7 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			// Reject misclassified building labels rather than presenting them as shops.
-			if result.Type != "POI" || !allowed || bareBuildingName.MatchString(name) {
+			if result.Type != "POI" || !allowed || bareBuildingName.MatchString(name) || beautyBusinessName.MatchString(name) {
 				continue
 			}
 		}
