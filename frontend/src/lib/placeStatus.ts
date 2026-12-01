@@ -6,7 +6,7 @@ const labels: Record<PlaceStatus, string> = {
   VIÁVEL: "Aberto na chegada",
   FECHANDO_EM_BREVE: "Fecha logo após chegar",
   FECHADO: "Fechado na chegada",
-  DESCONHECIDO: "Desconhecida",
+  DESCONHECIDO: "Horário não informado",
 };
 
 const classes: Record<PlaceStatus, string> = {
@@ -18,7 +18,7 @@ const classes: Record<PlaceStatus, string> = {
 };
 
 export const statusLabel = (s?: PlaceStatus | string) =>
-  s && s in labels ? labels[s as PlaceStatus] : "Desconhecida";
+  s && s in labels ? labels[s as PlaceStatus] : "Horário não informado";
 
 export const statusClass = (s?: PlaceStatus | string) =>
   s && s in classes ? classes[s as PlaceStatus] : "unknown";
