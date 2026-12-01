@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { ArrowLeft, Binoculars, X } from "lucide-react";
+
 export function Modal({
   title,
   onClose,
@@ -15,12 +16,15 @@ export function Modal({
   drawer?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const pointerDownOnBackdrop = useRef(false);
+
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
     element?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     return () => element?.close();
   }, []);
+
   return (
     <dialog
       ref={dialog}
@@ -30,8 +34,14 @@ export function Modal({
         e.preventDefault();
         onClose();
       }}
+      onPointerDown={(e) => {
+        pointerDownOnBackdrop.current = e.target === dialog.current;
+      }}
       onClick={(e) => {
-        if (e.target === dialog.current) onClose();
+        if (pointerDownOnBackdrop.current && e.target === dialog.current) {
+          onClose();
+        }
+        pointerDownOnBackdrop.current = false;
       }}
     >
       <div className="modal-inner">

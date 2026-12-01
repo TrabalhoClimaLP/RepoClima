@@ -247,7 +247,7 @@ export function AppointmentsModal({
   };
 
   return (
-    <Modal title="Compromissos e Alertas" onClose={onClose} full>
+    <Modal title="Compromissos e Alertas" onClose={onClose}>
       <div className="appt-tabs">
         <button
           type="button"
