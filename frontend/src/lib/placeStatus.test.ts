@@ -25,7 +25,8 @@ describe("place ranking", () => {
       names([
         place("fechada 50 m", 50, 30, "FECHADO"),
         place("sem horario 900 m", 900, 300),
-        place("aberta 670 m", 670, 200, "ABERTO_24H"),
+        // Nearer first even though the drive takes longer (one-way streets).
+        place("aberta 670 m", 670, 100, "ABERTO_24H"),
         place("fecha logo 200 m", 200, 60, "FECHANDO_EM_BREVE"),
         place("aberta 330 m", 330, 120, "VIÁVEL"),
         place("sem horario 110 m", 110, 240),

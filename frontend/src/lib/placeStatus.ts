@@ -26,11 +26,13 @@ export const statusClass = (s?: PlaceStatus | string) =>
 // Same ranking as the server (place_suggestions.go, sortPlacesByAvailability),
 // the rule proposed by Davi: a place with unknown hours is listed first only
 // when it is closer (straight line) than the nearest place known to be open.
-//  0. unknown hours, closer than the nearest open place (by distance)
-//  1. open on arrival or 24h (by drive time)
-//  2. closing soon after arrival (by drive time)
-//  3. unknown hours, farther away (by distance)
-//  4. closed on arrival (by drive time)
+//  0. unknown hours, closer than the nearest open place
+//  1. open on arrival or 24h
+//  2. closing soon after arrival
+//  3. unknown hours, farther away
+//  4. closed on arrival
+// Inside each group the nearest comes first, as the list shows the distance;
+// the drive time only breaks ties.
 const isOpen = (p: Place) => p.status === "ABERTO_24H" || p.status === "VIÁVEL";
 function group(p: Place, origin: Coordinate, nearestOpenM: number) {
   if (isOpen(p)) return 1;
@@ -46,14 +48,9 @@ export function sortPlaces(places: Place[], origin: Coordinate): Place[] {
     const ga = group(a, origin, nearestOpenM),
       gb = group(b, origin, nearestOpenM);
     if (ga !== gb) return ga - gb;
-    if (
-      ga !== 0 &&
-      ga !== 3 &&
-      a.duration_s != null &&
-      b.duration_s != null &&
-      a.duration_s !== b.duration_s
-    )
-      return a.duration_s - b.duration_s;
-    return distance(origin, a.position) - distance(origin, b.position);
+    const byDistance =
+      distance(origin, a.position) - distance(origin, b.position);
+    if (byDistance) return byDistance;
+    return (a.duration_s ?? 0) - (b.duration_s ?? 0);
   });
 }

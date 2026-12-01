@@ -122,7 +122,8 @@ func TestRankingShowsUnknownHoursOnlyWhenCloserThanNearestOpen(t *testing.T) {
 	places := []Place{
 		{Name: "fechada 50 m", Position: north(50), DurationS: secs(30), Status: StatusFechado},
 		{Name: "sem horario 900 m", Position: north(900), DurationS: secs(300)},
-		{Name: "aberta 670 m", Position: north(670), DurationS: secs(200), Status: StatusAberto24h},
+		// Nearer first even though the drive takes longer (one-way streets).
+		{Name: "aberta 670 m", Position: north(670), DurationS: secs(100), Status: StatusAberto24h},
 		{Name: "fecha logo 200 m", Position: north(200), DurationS: secs(60), Status: StatusFechandoEmBreve},
 		{Name: "aberta 330 m", Position: north(330), DurationS: secs(120), Status: StatusViavel},
 		// Closer than any open place, even if one-way streets make it 4 min away.

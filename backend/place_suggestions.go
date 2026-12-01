@@ -119,11 +119,14 @@ var beautyBusinessName = regexp.MustCompile(`(?i)\b(hair|cabeleireir[oa]s?|sal[a
 // only when it is closer than the nearest place known to be open; if it turns
 // out closed, the next one is open for sure. Distance is straight-line: at
 // short range the drive time is distorted by one-way streets.
-//  0. unknown hours, closer than the nearest open place (by distance)
-//  1. open on arrival or 24h (by drive time)
-//  2. closing soon after arrival (by drive time)
-//  3. unknown hours, farther away (by distance)
-//  4. closed on arrival (by drive time)
+//  0. unknown hours, closer than the nearest open place
+//  1. open on arrival or 24h
+//  2. closing soon after arrival
+//  3. unknown hours, farther away
+//  4. closed on arrival
+//
+// Inside each group the nearest comes first, as the list shows the distance;
+// the drive time only breaks ties.
 func availabilityGroup(place Place, origin Coordinate, nearestOpenM float64) int {
 	switch place.Status {
 	case StatusAberto24h, StatusViavel:
@@ -153,11 +156,11 @@ func sortPlacesByAvailability(places []Place, origin Coordinate) []Place {
 		if gi != gj {
 			return gi < gj
 		}
-		di, dj := places[i].DurationS, places[j].DurationS
-		if gi != 0 && gi != 3 && di != nil && dj != nil && *di != *dj {
-			return *di < *dj
+		if mi, mj := distance(origin, places[i].Position), distance(origin, places[j].Position); mi != mj {
+			return mi < mj
 		}
-		return distance(origin, places[i].Position) < distance(origin, places[j].Position)
+		di, dj := places[i].DurationS, places[j].DurationS
+		return di != nil && dj != nil && *di < *dj
 	})
 	return places
 }
