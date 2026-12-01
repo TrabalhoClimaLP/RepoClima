@@ -37,7 +37,7 @@ export interface WeatherData {
   source: string;
   // Fontes que opinaram sobre a chuva e o resultado do consenso do backend.
   rain_sources?: string[];
-  rain_consensus?: "agree" | "disagree" | "single";
+  rain_consensus?: "observed" | "agree" | "disagree" | "single";
 }
 export interface WeatherSample {
   position: Coordinate;

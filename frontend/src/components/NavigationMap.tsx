@@ -178,9 +178,8 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
             library.accessToken = token;
             style = "mapbox://styles/mapbox/dark-v11";
           } else {
-            library = (await import(
-              "maplibre-gl"
-            )) as unknown as typeof mapboxgl;
+            library =
+              (await import("maplibre-gl")) as unknown as typeof mapboxgl;
             const response = await fetch(
               "https://tiles.openfreemap.org/styles/liberty",
               { signal: AbortSignal.timeout(15_000) },
@@ -578,7 +577,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           content.append(condition);
           const time = document.createElement("small");
           time.textContent = weather
-            ? `Dados ${formatTime(weather.at)} · ${(weather.rain_sources ?? [weather.source]).join(" + ")}${weather.rain_consensus === "disagree" ? " · fontes divergem sobre chuva" : ""}`
+            ? `Dados ${formatTime(weather.at)} · ${(weather.rain_sources ?? [weather.source]).join(" + ")}${weather.rain_consensus === "observed" ? " · chuva vista no radar" : weather.rain_consensus === "disagree" ? " · fontes divergem sobre chuva" : ""}`
             : "Aguardando próxima atualização";
           content.append(time);
           weatherPopup.current = new library.Popup({
