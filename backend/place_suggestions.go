@@ -102,8 +102,10 @@ func (c poiCategory) set() string {
 // and opening status; TomTom is asked for up to 100 so open places further
 // away are still found when nearby shops are closed.
 const (
-	maxSuggestions   = 60
-	targetOpenPlaces = 15
+	maxSuggestions = 60
+	// The list shows this many suggestions; it is also how many open places a
+	// generic search tries to find before widening the radius.
+	listSuggestions = 6
 )
 
 var bareBuildingName = regexp.MustCompile(`(?i)^(bl(?:oco)?\.?\s+[a-z0-9-]{1,4}|quadra\s+[0-9]+)$`)
@@ -139,6 +141,16 @@ func sortPlacesByAvailability(places []Place, origin Coordinate) []Place {
 		return distance(origin, places[i].Position) < distance(origin, places[j].Position)
 	})
 	return places
+}
+
+func countWithHours(places []Place) int {
+	n := 0
+	for _, pl := range places {
+		if len(pl.openRanges) > 0 {
+			n++
+		}
+	}
+	return n
 }
 
 func countOpenPlaces(places []Place) int {
@@ -259,7 +271,7 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The list shows 6 suggestions; the map asks for more pins with max (up to 30).
-	limit := 6
+	limit := listSuggestions
 	if raw := r.URL.Query().Get("max"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > maxSuggestions {
@@ -322,9 +334,11 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Se uma busca genérica retornou poucos locais abertos no raio inicial,
-	// amplia o raio uma vez para alcançar estabelecimentos abertos mais distantes.
-	if generic && radius > 0 && radius < 20000 && countOpenPlaces(withOpeningStatus(places, time.Now())) < targetOpenPlaces {
+	// A generic search with fewer open places than the list shows widens the
+	// radius once. Only when TomTom knows some opening hours: otherwise a wider
+	// radius cannot find "open" places and would only cost a second request.
+	if generic && radius > 0 && radius < 20000 && countWithHours(places) > 0 &&
+		countOpenPlaces(withOpeningStatus(places, time.Now())) < listSuggestions {
 		expandedRadius := min(radius*3, 20000.0)
 		if expanded, expErr := a.fetchTomTomCandidates(ctx, p, q, mode, category, generic, expandedRadius); expErr == nil && len(expanded) > len(places) {
 			places = expanded
