@@ -535,9 +535,16 @@ test("autocomplete debounces typing and immediate submit cancels its pending tim
   const queries: string[] = [];
   const endpoints: string[] = [];
   await page.route("**/api/places**", (r) => {
-    queries.push(new URL(r.request().url()).searchParams.get("q")!);
-    endpoints.push(new URL(r.request().url()).pathname);
-    return r.fulfill({ json: [destination] });
+    const url = new URL(r.request().url());
+    queries.push(url.searchParams.get("q")!);
+    endpoints.push(url.pathname);
+    // Only the magnifier search (DF + viability) knows travel time and opening hours.
+    return r.fulfill({
+      json:
+        url.pathname === "/api/places"
+          ? [{ ...destination, duration_s: 540, status: "ABERTO_24H" }]
+          : [destination],
+    });
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Para onde vamos?" }).click();
@@ -565,6 +572,8 @@ test("autocomplete debounces typing and immediate submit cancels its pending tim
   await page.clock.runFor(600);
   expect(queries).toEqual(["Parque", "Parque da Cidade"]);
   expect(endpoints).toEqual(["/api/places/suggest", "/api/places"]);
+  await expect(page.getByRole("option")).toContainText("9 min de carro");
+  await expect(page.getByRole("option")).toContainText("Aberto 24h");
   await input.press("ArrowDown");
   await expect(page.getByRole("option")).toHaveAttribute(
     "aria-selected",
