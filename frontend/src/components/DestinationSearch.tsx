@@ -4,7 +4,8 @@ import type { Coordinate, Place } from "../types";
 import { searchPlaces, suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
 import { Modal } from "./Modal";
-import { distance, formatDistance } from "../lib/navigation";
+import { distance, formatDistance, formatDuration } from "../lib/navigation";
+import { statusClass, statusLabel } from "../lib/placeStatus";
 
 export function DestinationSearch({
   center,
@@ -199,9 +200,19 @@ export function DestinationSearch({
             <span>
               <strong>{place.name}</strong>
               <small>{place.address}</small>
-              <small>
-                {formatDistance(distance(center, place.position))}{" "}
-                {located ? "de você" : "do centro do mapa"}
+              <small className="place-meta">
+                <span>
+                  {formatDistance(distance(center, place.position))}{" "}
+                  {located ? "de você" : "do centro do mapa"}
+                </span>
+                {place.duration_s != null && (
+                  <span>{formatDuration(place.duration_s)} de carro</span>
+                )}
+                {place.status && (
+                  <span className={`status-badge ${statusClass(place.status)}`}>
+                    {statusLabel(place.status)}
+                  </span>
+                )}
               </small>
             </span>
             <ArrowRight size={18} />
