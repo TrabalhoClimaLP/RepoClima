@@ -111,8 +111,10 @@ type Place struct {
 	Address      string     `json:"address"`
 	Position     Coordinate `json:"position"`
 	DurationS    *float64   `json:"duration_s,omitempty"`
-	Status       string     `json:"status"`
+	Status       string     `json:"status,omitempty"`
 	OpeningHours string     `json:"-"`
+	// Opening hours from TomTom suggestions; the status is computed per response.
+	openRanges []openRange
 }
 type RadarFrame struct {
 	Time int64  `json:"time"`
