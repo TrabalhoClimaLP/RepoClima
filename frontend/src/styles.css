@@ -3063,7 +3063,8 @@ button:active:not(:disabled) {
   color: #0e2636;
 }
 /* Tempo de trajeto e situação do lugar nos resultados da busca (#30). */
-.place-meta {
+/* Mais específico que ".place-row small", que trocava o flex e tirava o espaço. */
+.place-row .place-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 8px;
