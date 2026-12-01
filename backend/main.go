@@ -137,6 +137,7 @@ type placeCacheEntry struct {
 type API struct {
 	suggestions                                 *placeSuggestions
 	traffic                                     *TrafficClient
+	appointments                                *AppointmentStore
 	http                                        *http.Client
 	osrmURL, weatherURL, geocodingURL, radarURL string
 	workers                                     int
@@ -167,6 +168,14 @@ func newAPI() *API {
 		weatherTimeout: 8 * time.Second,
 	}
 	a.traffic = newTrafficClient(a)
+
+	store, err := newAppointmentStore(env("APPOINTMENTS_FILE", filepath.Join("data", "appointments.json")))
+
+	if err != nil {
+		log.Fatalf("erro ao iniciar armazenamento de compromissos: %v", err)
+	}
+	a.appointments = store
+
 	return a
 }
 func env(key, fallback string) string {
@@ -187,6 +196,7 @@ func main() {
 	server := &http.Server{Addr: *addr, Handler: api.handler(*webDir), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 60 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	api.startAppointmentScheduler(ctx, defaultCheckInterval)
 	go func() {
 		<-ctx.Done()
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -211,6 +221,13 @@ func (a *API) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/traffic/status", a.trafficStatus)
 	mux.HandleFunc("POST /api/traffic/route", a.trafficRoute)
 	mux.HandleFunc("GET /api/traffic/tiles/{z}/{x}/{tile}", a.trafficTile)
+	mux.HandleFunc("POST /api/appointments", a.createAppointment)
+	mux.HandleFunc("GET /api/appointments", a.listAppointments)
+	mux.HandleFunc("DELETE /api/appointments/{id}", a.deleteAppointment)
+	mux.HandleFunc("POST /api/appointments/{id}/snooze", a.snoozeAppointment)
+	mux.HandleFunc("PATCH /api/appointments/{id}/origin", a.updateAppointmentOrigin)
+	mux.HandleFunc("GET /api/notifications", a.listNotifications)
+	mux.HandleFunc("DELETE /api/notifications/{id}", a.dismissNotification)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { fail(w, 404, "not_found", "Endpoint não encontrado.") })
 	files := http.FileServer(http.Dir(webDir))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -1017,7 +1034,11 @@ func (a *API) places(w http.ResponseWriter, r *http.Request) {
 		if name == "" {
 			name, _, _ = strings.Cut(v.Display, ",")
 		}
-		places = append(places, Place{name, v.Display, position})
+		places = append(places, Place{
+			Name:     name,
+			Address:  v.Display,
+			Position: position,
+		})
 	}
 	if len(a.placesCache) > 200 {
 		clear(a.placesCache)

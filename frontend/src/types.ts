@@ -2,11 +2,16 @@ export interface Coordinate {
   lat: number;
   lon: number;
 }
+export type PlaceStatus = "open" | "closed" | "unknown" | string;
+
 export interface Place {
   name: string;
   address: string;
   position: Coordinate;
+  duration_s?: number;
+  status?: PlaceStatus;
 }
+
 export interface WeatherData {
   temperature_c: number;
   code: number;
@@ -106,4 +111,40 @@ export interface TrafficStatus {
   provider: string;
   tiles: string;
   attribution: string;
+}
+
+export interface Appointment {
+  id: string;
+  title: string;
+  origin?: Coordinate;
+  origin_label?: string;
+  destination: Coordinate;
+  destination_label?: string;
+  destination_name?: string;
+  event_time: string;
+  is_outdoor: boolean;
+  departure_notified: boolean;
+  weather_notified: boolean;
+  snooze_until?: string | null;
+  weather_snooze_until?: string | null;
+  created_at: string;
+}
+
+export interface AppNotification {
+  id: string;
+  appointment_id: string;
+  type: "departure" | "weather";
+  title: string;
+  message: string;
+  created_at: string;
+}
+
+export interface CreateAppointmentInput {
+  title: string;
+  origin: Coordinate;
+  origin_label?: string;
+  destination: Coordinate;
+  destination_label?: string;
+  event_time: string;
+  is_outdoor: boolean;
 }

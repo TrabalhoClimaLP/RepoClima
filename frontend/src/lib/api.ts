@@ -1,5 +1,8 @@
 import type {
+  AppNotification,
+  Appointment,
   Coordinate,
+  CreateAppointmentInput,
   Journey,
   Place,
   Radar,
@@ -88,3 +91,113 @@ export const fetchRouteTraffic = (
     body: JSON.stringify({ samples }),
     signal,
   });
+
+export const createAppointment = (
+  input: CreateAppointmentInput,
+  signal?: AbortSignal,
+) =>
+  request<Appointment>("/api/appointments", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: input.title,
+      origin: { lat: input.origin.lat, lon: input.origin.lon },
+      origin_label: input.origin_label,
+      destination: { lat: input.destination.lat, lon: input.destination.lon },
+      destination_label: input.destination_label,
+      event_time: input.event_time,
+      is_outdoor: input.is_outdoor,
+    }),
+    signal,
+  });
+
+export const fetchAppointments = async (signal?: AbortSignal) => {
+  const data = await request<{ appointments: Appointment[] }>(
+    "/api/appointments",
+    { signal },
+  );
+  return data.appointments ?? [];
+};
+
+export async function deleteAppointment(
+  id: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const timeout = AbortSignal.timeout(38_000);
+  const signalToUse = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetch(`/api/appointments/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    signal: signalToUse,
+  });
+  if (!response.ok && response.status !== 204) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(
+      body.error?.message ?? "Não foi possível excluir o compromisso.",
+    );
+  }
+}
+
+export const fetchNotifications = async (signal?: AbortSignal) => {
+  const data = await request<{ notifications: AppNotification[] }>(
+    "/api/notifications",
+    { signal },
+  );
+  return data.notifications ?? [];
+};
+
+export const snoozeAppointment = (
+  id: string,
+  minutes: 1 | 2 | 5 | 10,
+  type: "departure" | "weather" = "departure",
+  signal?: AbortSignal,
+) =>
+  request<Appointment>(
+    `/api/appointments/${encodeURIComponent(id)}/snooze`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ minutes, type }),
+      signal,
+    },
+  );
+
+export async function dismissNotification(
+  notifId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const timeout = AbortSignal.timeout(38_000);
+  const signalToUse = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const response = await fetch(
+    `/api/notifications/${encodeURIComponent(notifId)}`,
+    {
+      method: "DELETE",
+      signal: signalToUse,
+    },
+  );
+  if (!response.ok && response.status !== 204) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(
+      body.error?.message ?? "Não foi possível dispensar o alerta.",
+    );
+  }
+}
+
+export const updateAppointmentOrigin = (
+  id: string,
+  origin: Coordinate,
+  originLabel = "Localização atual",
+  signal?: AbortSignal,
+) =>
+  request<Appointment>(
+    `/api/appointments/${encodeURIComponent(id)}/origin`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        origin: { lat: origin.lat, lon: origin.lon },
+        origin_label: originLabel,
+      }),
+      signal,
+    },
+  );
+

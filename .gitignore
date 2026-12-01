@@ -12,6 +12,7 @@ frontend/tests/ios/*.xcodeproj/
 frontend/tests/ios/DerivedData/
 *.xcresult/
 backend/bin/
+backend/data/
 artifacts/
 *.log
 *.tsbuildinfo
@@ -19,3 +20,5 @@ artifacts/
 # Environment files intentionally versioned for this private MVP.
 !backend/.env.local
 !frontend/.env.local
+
+*.exe

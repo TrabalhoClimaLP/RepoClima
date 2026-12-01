@@ -5,7 +5,9 @@ import {
   ArrowUp,
   ArrowUpLeft,
   ArrowUpRight,
+  Bell,
   Bookmark,
+  CalendarClock,
   Check,
   ChevronRight,
   CloudRain,
@@ -70,6 +72,12 @@ import { useTraffic } from "./lib/useTraffic";
 import { trafficAhead, trafficSummary } from "./lib/traffic";
 import { TrafficPanel } from "./components/TrafficPanel";
 import { MapLegend } from "./components/MapLegend";
+import { useAppointments } from "./lib/useAppointments";
+import { AppointmentsModal } from "./components/AppointmentsModal";
+import {
+  AppointmentAlertOverlay,
+  type SnoozeMinutes,
+} from "./components/AppointmentAlertOverlay";
 
 function toGPS(value: GeolocationPosition): GPSPosition {
   return {
@@ -98,7 +106,6 @@ export default function App() {
   const [weatherBusy, setWeatherBusy] = useState(false);
   const [weatherCheckedAt, setWeatherCheckedAt] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchLocating, setSearchLocating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [sheetCollapsed, setSheetCollapsed] = useState(false);
   const [library, setLibrary] = useState<"saved" | "recent" | null>(null);
@@ -131,6 +138,26 @@ export default function App() {
   const [rerouting, setRerouting] = useState(false);
   const [voice, setVoice] = useState(false);
   const [mapReady, setMapReady] = useState(false);
+  const [appointmentsOpen, setAppointmentsOpen] = useState(false);
+  const [dismissedNotifIds, setDismissedNotifIds] = useState<string[]>([]);
+  const appointmentsState = useAppointments((alert) => {
+    // Caso o usuário já tenha dispensado este alerta antes, permite reexibir se voltar a disparar
+    setDismissedNotifIds((prev) => prev.filter((id) => id !== alert.id));
+  });
+  
+  const activeAlertNotification =
+    appointmentsState.notifications.find(
+      (n) =>
+        !dismissedNotifIds.includes(n.id) &&
+        appointmentsState.appointments.some((a) => a.id === n.appointment_id),
+    ) ?? null;
+
+  const activeAlertAppointment = activeAlertNotification
+    ? appointmentsState.appointments.find(
+        (a) => a.id === activeAlertNotification.appointment_id,
+      )
+    : undefined;
+  
   const map = useRef<MapHandle>(null);
   const app = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLElement>(null);
@@ -175,7 +202,6 @@ export default function App() {
     }
   }, [driving, picking, searchOpen, menuOpen, radarOpen, trafficOpen]);
   useEffect(() => {
-    setSearchLocating(searchOpen);
     if (!searchOpen) return;
     let active = true;
     // Bias suggestions automatically; routing still requests its own precise fix.
@@ -191,7 +217,7 @@ export default function App() {
         /* Searching remains available around the visible map. */
       })
       .finally(() => {
-        if (active) setSearchLocating(false);
+        
       });
     return () => {
       active = false;
@@ -678,14 +704,27 @@ export default function App() {
             </span>
             repo<b>clima</b>
           </button>
-          <button
-            className="avatar-button"
-            onClick={() => setMenuOpen(true)}
-            aria-label="Abrir menu"
-            aria-expanded={menuOpen}
-          >
-            <Menu size={22} />
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              className="avatar-button"
+              onClick={() => setAppointmentsOpen(true)}
+              aria-label="Compromissos e alertas"
+            >
+              {appointmentsState.notifications.length > 0 ? (
+                <Bell size={20} color="var(--blue)" />
+              ) : (
+                <CalendarClock size={20} />
+              )}
+            </button>
+            <button
+              className="avatar-button"
+              onClick={() => setMenuOpen(true)}
+              aria-label="Abrir menu"
+              aria-expanded={menuOpen}
+            >
+              <Menu size={22} />
+            </button>
+          </div>
         </header>
         {!online && (
           <div className="offline-banner" role="status">
@@ -1236,6 +1275,8 @@ export default function App() {
             onAbout={() => setAboutOpen(true)}
             onClearHistory={clearHistory}
             onResetFilters={resetFilters}
+            onAppointments={() => setAppointmentsOpen(true)}
+            alertCount={appointmentsState.notifications.length}
             recentCount={recent.length}
           />
         )}
@@ -1243,7 +1284,6 @@ export default function App() {
           <DestinationSearch
             center={position ?? viewCenter}
             located={!!position}
-            locating={searchLocating}
             onChoose={(place) => void chooseDestination(place)}
             onClose={() => setSearchOpen(false)}
             onPickMap={() => {
@@ -1252,6 +1292,7 @@ export default function App() {
             }}
           />
         )}
+
         {library && (
           <Modal
             title={library === "saved" ? "Meus lugares" : "Destinos recentes"}
@@ -1511,6 +1552,79 @@ export default function App() {
             </button>
           </Modal>
         )}
+        {appointmentsOpen && (
+          <AppointmentsModal
+            origin={position ?? viewCenter}
+            hasGPS={!!position}
+            initialDestination={destination}
+            appointments={appointmentsState.appointments}
+            notifications={appointmentsState.notifications}
+            busy={appointmentsState.busy}
+            error={appointmentsState.error}
+            onClearError={() => appointmentsState.setError("")}
+            onSchedule={async (input) => {
+              const created = await appointmentsState.schedule(input);
+              setToast("Compromisso agendado para monitoramento.");
+              return created;
+            }}
+            onDelete={async (id) => {
+              await appointmentsState.remove(id);
+              setToast("Compromisso excluído.");
+            }}
+            onUpdateOrigin={async (id, coords, label) => {
+              const updated = await appointmentsState.updateOrigin(
+                id,
+                coords,
+                label,
+              );
+              setToast("Ponto de saída atualizado.");
+              return updated;
+            }}
+            onRefresh={() => appointmentsState.refresh()}
+            onNavigateTo={(place) => void chooseDestination(place)}
+            onClose={() => setAppointmentsOpen(false)}
+          />
+        )}
+
+        <AppointmentAlertOverlay
+          notification={activeAlertNotification}
+          appointment={activeAlertAppointment}
+          busy={appointmentsState.busy}
+          onRouteNow={(appt, notif) => {
+            setDismissedNotifIds((prev) => [...prev, notif.id]);
+            const label =
+              appt.destination_label || appt.destination_name || appt.title;
+            void chooseDestination({
+              name: label,
+              address: label,
+              position: appt.destination,
+            });
+          }}
+          onSnooze={async (appt, notif, minutes: SnoozeMinutes) => {
+            try {
+              await appointmentsState.snooze(appt.id, minutes, notif.type);
+              setDismissedNotifIds((prev) => prev.filter((id) => id !== notif.id));
+              setToast(`Alerta silenciado por ${minutes} min.`);
+            } catch (e) {
+              setToast((e as Error).message);
+            }
+          }}
+          onDismissAlertOnly={async (notif) => {
+            try {
+              setDismissedNotifIds((prev) => [...prev, notif.id]);
+              await appointmentsState.dismissAlert(notif.id);
+              setToast("Alerta de chuva dispensado. Compromisso mantido.");
+            } catch (e) {
+              setToast((e as Error).message);
+            }
+          }}
+          onDismissAndDelete={async (appt, notif) => {
+            setDismissedNotifIds((prev) => [...prev, notif.id]);
+            await appointmentsState.remove(appt.id);
+            setToast("Compromisso dispensado e excluído.");
+          }}
+        />
+
       </div>
     </div>
   );
