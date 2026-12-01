@@ -47,7 +47,7 @@ func TestSuggestionsRestrictLocalityNormalizeAndCache(t *testing.T) {
 		if r.URL.Path != "/search/2/nearbySearch/.json" || q.Get("categorySet") != "7332005" || q.Get("q") != "" {
 			t.Errorf("generic market must search category, not literal name: %s", r.URL.Path)
 		}
-		if q.Get("lat") != "-15.7939" || q.Get("lon") != "-47.8828" || q.Get("radius") != "5000" || q.Get("limit") != "20" || q.Get("key") != "test-search-key" {
+		if q.Get("lat") != "-15.7939" || q.Get("lon") != "-47.8828" || q.Get("radius") != "5000" || q.Get("limit") != "50" || q.Get("key") != "test-search-key" {
 			t.Error("missing category, region, location or credential")
 		}
 		if !strings.HasPrefix(r.UserAgent(), "Paondi/") {
@@ -184,6 +184,47 @@ func TestSuggestionsNamedSearchAndExplicitDestination(t *testing.T) {
 	r = call(t, handler, "GET", path+"&mode=search", "")
 	if r.Code != 200 || !strings.Contains(r.Body.String(), "Pão de Açúcar") {
 		t.Fatal("explicit destination unavailable", r.Code, r.Body.String())
+	}
+}
+
+// The list shows 6 suggestions; the map asks for up to 30 pins from the same
+// cached TomTom answer, nearest first.
+func TestSuggestionsMaxReturnsMorePinsFromOneQuery(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		results := make([]string, 0, 40)
+		for i := range 40 {
+			results = append(results, suggestionFeature(fmt.Sprintf("Mercado %02d", i), -47.8828, -15.7939+float64(i)*0.0005))
+		}
+		fmt.Fprintf(w, `{"results":[%s]}`, strings.Join(results, ","))
+	}))
+	defer provider.Close()
+	a := suggestionTestAPI(provider.URL)
+	a.suggestions.interval = 0
+	handler := a.handler(t.TempDir())
+	count := func(path string) (int, string) {
+		r := call(t, handler, "GET", path, "")
+		var places []Place
+		if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &places) != nil {
+			t.Fatalf("%s: %d %s", path, r.Code, r.Body)
+		}
+		return len(places), places[0].Name
+	}
+	base := "/api/places/suggest?q=mercado&lat=-15.7939&lon=-47.8828"
+	if n, first := count(base); n != 6 || first != "Mercado 00" {
+		t.Fatalf("list must keep 6 nearest: %d, first %s", n, first)
+	}
+	if n, first := count(base + "&max=30"); n != 30 || first != "Mercado 00" {
+		t.Fatalf("map must get 30 nearest: %d, first %s", n, first)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("map pins must reuse the cached answer: %d calls", calls.Load())
+	}
+	for _, bad := range []string{"0", "31", "abc"} {
+		if r := call(t, handler, "GET", base+"&max="+bad, ""); r.Code != 400 {
+			t.Errorf("max=%s accepted: %d", bad, r.Code)
+		}
 	}
 }
 
