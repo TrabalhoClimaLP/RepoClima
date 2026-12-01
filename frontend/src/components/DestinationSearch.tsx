@@ -12,30 +12,7 @@ import { MAP_RESULTS, searchPlaces, suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
 import { Modal } from "./Modal";
 import { distance, formatDistance, formatDuration } from "../lib/navigation";
-import { statusClass, statusLabel } from "../lib/placeStatus";
-
-const STATUS_RANK: Record<string, number> = {
-  ABERTO_24H: 0,
-  "VIÁVEL": 0,
-  FECHANDO_EM_BREVE: 1,
-  DESCONHECIDO: 2,
-  "": 2,
-  FECHADO: 3,
-};
-
-function comparePlaces(a: Place, b: Place, origin: Coordinate): number {
-  const rankA = STATUS_RANK[a.status ?? ""] ?? 2;
-  const rankB = STATUS_RANK[b.status ?? ""] ?? 2;
-  if (rankA !== rankB) return rankA - rankB;
-  if (
-    a.duration_s != null &&
-    b.duration_s != null &&
-    a.duration_s !== b.duration_s
-  ) {
-    return a.duration_s - b.duration_s;
-  }
-  return distance(origin, a.position) - distance(origin, b.position);
-}
+import { sortPlaces, statusClass, statusLabel } from "../lib/placeStatus";
 
 export function DestinationSearch({
   center,
@@ -81,9 +58,7 @@ export function DestinationSearch({
           ? await searchPlaces(value, { lat, lon }, request.signal)
           : await suggestPlaces(value, { lat, lon }, request.signal);
         if (request.signal.aborted) return;
-        setResults(
-          [...places].sort((a, b) => comparePlaces(a, b, { lat, lon })),
-        );
+        setResults(sortPlaces(places, { lat, lon }));
         if (!places.length)
           setMessage(
             explicit

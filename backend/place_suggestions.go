@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -114,29 +115,47 @@ var bareBuildingName = regexp.MustCompile(`(?i)^(bl(?:oco)?\.?\s+[a-z0-9-]{1,4}|
 // hair salon tagged as a pharmacy. None of our categories is a beauty one.
 var beautyBusinessName = regexp.MustCompile(`(?i)\b(hair|cabeleireir[oa]s?|sal[aã]o|barbearia|est[eé]tica|nails?|unhas|maquiagem|make ?up|consultora)\b`)
 
-func openingStatusRank(status string) int {
-	switch status {
+// Ranking (rule proposed by Davi): a place with unknown hours is listed first
+// only when it is closer than the nearest place known to be open; if it turns
+// out closed, the next one is open for sure. Distance is straight-line: at
+// short range the drive time is distorted by one-way streets.
+//  0. unknown hours, closer than the nearest open place (by distance)
+//  1. open on arrival or 24h (by drive time)
+//  2. closing soon after arrival (by drive time)
+//  3. unknown hours, farther away (by distance)
+//  4. closed on arrival (by drive time)
+func availabilityGroup(place Place, origin Coordinate, nearestOpenM float64) int {
+	switch place.Status {
 	case StatusAberto24h, StatusViavel:
-		return 0
-	case StatusFechandoEmBreve:
 		return 1
-	case "":
+	case StatusFechandoEmBreve:
 		return 2
 	case StatusFechado:
-		return 3
+		return 4
 	default:
-		return 2
+		if distance(origin, place.Position) < nearestOpenM {
+			return 0
+		}
+		return 3
 	}
 }
 
 func sortPlacesByAvailability(places []Place, origin Coordinate) []Place {
-	sort.SliceStable(places, func(i, j int) bool {
-		ri, rj := openingStatusRank(places[i].Status), openingStatusRank(places[j].Status)
-		if ri != rj {
-			return ri < rj
+	nearestOpenM := math.Inf(1)
+	for _, place := range places {
+		if place.Status == StatusAberto24h || place.Status == StatusViavel {
+			nearestOpenM = min(nearestOpenM, distance(origin, place.Position))
 		}
-		if places[i].DurationS != nil && places[j].DurationS != nil && *places[i].DurationS != *places[j].DurationS {
-			return *places[i].DurationS < *places[j].DurationS
+	}
+	sort.SliceStable(places, func(i, j int) bool {
+		gi := availabilityGroup(places[i], origin, nearestOpenM)
+		gj := availabilityGroup(places[j], origin, nearestOpenM)
+		if gi != gj {
+			return gi < gj
+		}
+		di, dj := places[i].DurationS, places[j].DurationS
+		if gi != 0 && gi != 3 && di != nil && dj != nil && *di != *dj {
+			return *di < *dj
 		}
 		return distance(origin, places[i].Position) < distance(origin, places[j].Position)
 	})
