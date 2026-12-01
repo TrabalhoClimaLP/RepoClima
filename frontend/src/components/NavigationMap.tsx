@@ -24,6 +24,7 @@ import { distance, formatDistance, formatTime } from "../lib/navigation";
 import { RainAtmosphere } from "./RainAtmosphere";
 import { rainState } from "../lib/rain";
 import { routeTrafficFeatures } from "../lib/traffic";
+import { statusClass, statusLabel } from "../lib/placeStatus";
 import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -614,12 +615,15 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       for (const place of places) {
         const element = document.createElement("button");
         element.type = "button";
-        element.className = "place-pin";
+        // Places closed on arrival stay on the map, dimmed.
+        element.className = `place-pin ${place.status ? `is-${statusClass(place.status)}` : ""}`;
         element.setAttribute("aria-label", `Ir para ${place.name}`);
         element.innerHTML = pinMarkup;
         const label = document.createElement("span");
         label.className = "place-pin-label";
-        label.textContent = place.name;
+        label.textContent = place.status
+          ? `${place.name} · ${statusLabel(place.status)}`
+          : place.name;
         element.append(label);
         element.addEventListener("click", (event) => {
           event.stopPropagation();

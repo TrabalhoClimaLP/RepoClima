@@ -3250,3 +3250,10 @@ button:active:not(:disabled) {
   transform: scale(1.12);
   transform-origin: bottom center;
 }
+/* Pinos de lugares que estarão fechados na chegada ficam apagados. */
+.place-pin.is-closed {
+  opacity: 0.55;
+}
+.place-pin.is-closed .place-pin-label {
+  color: #ff8f9d;
+}
