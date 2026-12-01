@@ -23,7 +23,7 @@ import {
 import { distance, formatDistance, formatTime } from "../lib/navigation";
 import { RainAtmosphere } from "./RainAtmosphere";
 import { rainState } from "../lib/rain";
-import { freshTrafficSample } from "../lib/traffic";
+import { routeTrafficFeatures } from "../lib/traffic";
 import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -665,13 +665,10 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       (m.getSource("traffic-segments") as mapboxgl.GeoJSONSource).setData({
         type: "FeatureCollection",
         features: visible
-          ? (props.trafficReport?.samples ?? [])
-              .filter((sample) => freshTrafficSample(sample))
-              .map((sample) => ({
-                type: "Feature",
-                properties: { severity: sample.flow!.severity },
-                geometry: sample.flow!.geometry,
-              }))
+          ? routeTrafficFeatures(
+              props.trafficReport,
+              props.journey?.route.geometry.coordinates,
+            )
           : [],
       });
       if (!visible) {
@@ -713,6 +710,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       props.trafficVisible,
       props.trafficEpoch,
       props.trafficReport,
+      props.journey,
     ]);
 
     useEffect(() => {
