@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"time"
 )
@@ -396,7 +397,14 @@ func (a *API) trafficReportsForCandidates(ctx context.Context, candidates []Rout
 
 // selectBestRoute avalia interdições viárias (TomTom) e, quando avoidRain estiver ativo,
 // a exposição à chuva entre as rotas alternativas do OSRM.
-func (a *API) selectBestRoute(ctx context.Context, candidates []Route, minSamples int, avoidRain bool) (Route, []WeatherSample, TrafficReport, *RouteSelection) {
+func (a *API) selectBestRoute(ctx context.Context, candidates []Route, minSamples int, avoidRain bool, simulated func(Route) bool) (Route, []WeatherSample, TrafficReport, *RouteSelection) {
+	closedOn := func(route Route, report TrafficReport, now time.Time) int {
+		n := countClosedSegments(report, now)
+		if simulated != nil && simulated(route) {
+			n++
+		}
+		return n
+	}
 	if len(candidates) > maxAlternativeRoutes {
 		candidates = candidates[:maxAlternativeRoutes]
 	}
@@ -417,8 +425,8 @@ func (a *API) selectBestRoute(ctx context.Context, candidates []Route, minSample
 		wg.Wait()
 
 		now := a.currentTime()
-		closed0 := countClosedSegments(traffic0, now)
-		if !a.traffic.configured() || closed0 == 0 || len(candidates) <= 1 {
+		closed0 := closedOn(primary, traffic0, now)
+		if closed0 == 0 || len(candidates) <= 1 {
 			if closed0 > 0 {
 				score0 := scoreRouteWeather(weather0, now)
 				return primary, weather0, traffic0, &RouteSelection{
@@ -451,7 +459,7 @@ func (a *API) selectBestRoute(ctx context.Context, candidates []Route, minSample
 				index:          i,
 				route:          candidates[i],
 				traffic:        report,
-				closedSegments: countClosedSegments(report, now),
+				closedSegments: closedOn(candidates[i], report, now),
 			}
 		}
 
@@ -500,7 +508,7 @@ func (a *API) selectBestRoute(ctx context.Context, candidates []Route, minSample
 			weather:        weatherByRoute[i],
 			score:          scoreRouteWeather(weatherByRoute[i], now),
 			traffic:        trafficByRoute[i],
-			closedSegments: countClosedSegments(trafficByRoute[i], now),
+			closedSegments: closedOn(candidate, trafficByRoute[i], now),
 		}
 	}
 
@@ -527,4 +535,23 @@ func (a *API) selectBestRoute(ctx context.Context, candidates []Route, minSample
 		UnknownPoints:         best.score.UnknownPoints,
 		TotalRainRateMMH:      math.Round(best.score.TotalRainRateMMH*100) / 100,
 	}
+}
+
+// simulatedClosure returns the closure the demonstration mode asked for, or nil.
+func simulatedClosure(kind string) func(Route) bool {
+	if kind != "eixao" {
+		return nil
+	}
+	return usesEixao
+}
+
+// usesEixao reports whether OSRM routes the trip along the Eixo Rodoviário
+// (the Eixão), named "Eixo Rodoviário Norte/Sul" in the route's steps.
+func usesEixao(route Route) bool {
+	for _, step := range route.Steps {
+		if strings.Contains(strings.ToLower(step.Road), "eixo rodoviário") {
+			return true
+		}
+	}
+	return false
 }

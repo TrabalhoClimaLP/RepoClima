@@ -43,6 +43,9 @@ type RouteRequest struct {
 	Points      []Coordinate `json:"points,omitempty"`
 	Samples     int          `json:"samples,omitempty"`
 	AvoidRain   bool         `json:"avoid_rain,omitempty"`
+	// Demonstration mode (?demo=1 in the app): "eixao" treats routes on the
+	// Eixo Rodoviário as closed, exercising the real detour logic of #51.
+	SimulateClosure string `json:"simulate_closure,omitempty"`
 }
 
 // GeoJSON uses [longitude, latitude], while the API's named coordinates use lat/lon.
@@ -367,7 +370,8 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_coordinates", err.Error())
 		return
 	}
-	needAlternatives := request.AvoidRain || a.traffic.configured()
+	simulated := simulatedClosure(request.SimulateClosure)
+	needAlternatives := request.AvoidRain || a.traffic.configured() || simulated != nil
 	candidates, err := a.routeCandidates(r.Context(), points, needAlternatives)
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -378,7 +382,7 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	route, weather, traffic, selection := a.selectBestRoute(r.Context(), candidates, request.Samples, request.AvoidRain)
+	route, weather, traffic, selection := a.selectBestRoute(r.Context(), candidates, request.Samples, request.AvoidRain, simulated)
 
 	result := RouteResponse{
 		Route:          route,

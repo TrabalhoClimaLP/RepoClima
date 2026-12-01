@@ -555,3 +555,59 @@ func TestDefaultRouteRequestDoesNotEnableAlternatives(t *testing.T) {
 		t.Fatalf("route_selection should be omitted when avoid_rain is false and no closure is present: %+v", data.RouteSelection)
 	}
 }
+
+// Demonstration mode: simulate_closure "eixao" treats routes on the Eixo
+// Rodoviário as closed and lets the real detour logic pick another one, even
+// without TomTom configured. Without the field nothing changes.
+func TestSimulatedEixaoClosureUsesTheRealDetour(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	recentAt := now.Add(-5 * time.Minute).Unix()
+	osrm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/nearest/") {
+			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"SQN 111"}]}`)
+			return
+		}
+		step := func(name string) string {
+			return fmt.Sprintf(`{"name":%q,"distance":1000,"duration":120,"maneuver":{"location":[-47.88,-15.79],"type":"depart","modifier":""}}`, name)
+		}
+		fmt.Fprintf(w, `{"code":"Ok","routes":[
+			{"distance":2000,"duration":360,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.75],[-47.90,-15.79]]},"legs":[{"steps":[%s]}]},
+			{"distance":2400,"duration":480,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.83],[-47.90,-15.79]]},"legs":[{"steps":[%s]}]}
+		]}`, step("Eixo Rodoviário Sul"), step("W3 Sul"))
+	}))
+	defer osrm.Close()
+	weather := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lats := strings.Split(r.URL.Query().Get("latitude"), ",")
+		out := make([]string, len(lats))
+		for i := range lats {
+			out[i] = weatherPointJSON(recentAt, 0, 0, 900)
+		}
+		if len(out) == 1 {
+			fmt.Fprint(w, out[0])
+			return
+		}
+		fmt.Fprint(w, "["+strings.Join(out, ",")+"]")
+	}))
+	defer weather.Close()
+	a := newAPI()
+	a.osrmURL, a.weatherURL, a.metURL = osrm.URL, weather.URL, "off"
+	a.traffic.key = "" // TomTom off: the closure comes only from the simulation
+	a.now = func() time.Time { return now }
+	plan := func(body string) RouteResponse {
+		resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather", body)
+		var data RouteResponse
+		if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &data) != nil {
+			t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+		}
+		return data
+	}
+	trip := `"origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.79,"lon":-47.90}`
+
+	data := plan(`{` + trip + `,"simulate_closure":"eixao"}`)
+	if data.Route.DurationS != 480 || data.RouteSelection == nil || !data.RouteSelection.AvoidedClosure {
+		t.Fatalf("expected the detour off the Eixão: %.0fs %+v", data.Route.DurationS, data.RouteSelection)
+	}
+	if plain := plan(`{` + trip + `}`); plain.Route.DurationS != 360 || plain.RouteSelection != nil {
+		t.Fatalf("without the simulation the fastest route stays: %.0fs %+v", plain.Route.DurationS, plain.RouteSelection)
+	}
+}
