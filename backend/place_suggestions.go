@@ -44,6 +44,7 @@ type poiCategory struct {
 var poiCategories = []poiCategory{
 	{ids: []int{7332005}, aliases: []string{"mercado", "mercados", "supermercado", "supermercados", "mercadospertodemim"}, minPrefix: 3, radiusM: 5000},
 	{ids: []int{9361023}, aliases: []string{"mercearia", "mercearias"}, minPrefix: 3, radiusM: 5000},
+	{ids: []int{7326}, aliases: []string{"farmacia", "farmacias", "drogaria", "drogarias"}, minPrefix: 4, radiusM: 5000},
 }
 
 var foldAccents = strings.NewReplacer("á", "a", "à", "a", "â", "a", "ã", "a", "é", "e", "ê", "e", "í", "i", "ó", "o", "ô", "o", "õ", "o", "ú", "u", "ü", "u", "ç", "c", "-", "")
