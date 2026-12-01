@@ -2595,7 +2595,7 @@ button:active:not(:disabled) {
   border: 0;
   outline: none;
   color: #f0f5f8;
-  font-size: inherit;
+  font-size: max(16px, 1rem);
 }
 
 .appt-search-box input::placeholder {

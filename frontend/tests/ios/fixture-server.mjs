@@ -15,6 +15,8 @@ createServer((req, res) => {
   }
   const payload = {
     "/api/weather": weather,
+    "/api/appointments": { appointments: [] },
+    "/api/notifications": { notifications: [] },
     "/api/places": [place],
     "/api/places/suggest": [place],
     "/api/route-weather": { ...fixture, weather: fixture.weather.map(s => ({ ...s, weather })), generated_at: at },

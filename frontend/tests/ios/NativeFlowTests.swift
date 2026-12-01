@@ -25,9 +25,10 @@ final class NativeFlowTests: XCTestCase {
         let field = web.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 10), safari.debugDescription)
         field.tap()
-        field.typeText("Parque")
+        // Use a place name, since "Parque" also searches the parks category.
+        field.typeText("Parque da Cidade")
         let option = web.descendants(matching: .any).matching(
-            NSPredicate(format: "label CONTAINS %@", "Parque da Cidade")
+            NSPredicate(format: "label CONTAINS[c] 'Parque' AND label CONTAINS[c] 'Brasília'")
         ).firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 15), safari.debugDescription)
         screenshot("02-keyboard-autocomplete")
@@ -64,6 +65,15 @@ final class NativeFlowTests: XCTestCase {
         safari.buttons["Limpar histórico"].tap()
         safari.buttons["Restaurar filtros"].tap()
         screenshot("06-drawer")
+        safari.buttons["Compromissos e alertas"].tap()
+        let appointmentDestination = web.textFields.matching(
+            NSPredicate(format: "placeholderValue == %@", "Buscar endereço ou local...")
+        ).firstMatch
+        XCTAssertTrue(appointmentDestination.waitForExistence(timeout: 10))
+        appointmentDestination.tap()
+        XCTAssertTrue((appointmentDestination.value as? String ?? "").contains("Parque"))
+        screenshot("07-appointments-keyboard")
+        safari.buttons["Voltar"].tap()
     }
 
     private func waitForStableFrame(_ element: XCUIElement) {
