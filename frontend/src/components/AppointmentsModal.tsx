@@ -17,6 +17,7 @@ import type {
   Coordinate,
   CreateAppointmentInput,
   Place,
+  LeadMinutes,
 } from "../types";
 import { searchPlaces } from "../lib/api";
 import { getPosition } from "../lib/navigation";
@@ -70,7 +71,16 @@ export function AppointmentsModal({
   const [tab, setTab] = useState<"new" | "list">("new");
   const [title, setTitle] = useState("");
   const [eventTime, setEventTime] = useState(defaultDateTimeLocal);
+  const LEAD_OPTIONS: { label: string; value: LeadMinutes }[] = [
+  { label: "Sem antecedência", value: 0 },
+  { label: "5 min", value: 5 },
+  { label: "10 min", value: 10 },
+  { label: "15 min", value: 15 },
+  { label: "30 min", value: 30 },
+  { label: "60 min", value: 60 },
+];
   const [isOutdoor, setIsOutdoor] = useState(true);
+  const [leadMinutes, setLeadMinutes] = useState<LeadMinutes>(10);
   const [selectedPlace, setSelectedPlace] = useState<Place | null>(
     initialDestination,
   );
@@ -197,9 +207,11 @@ export function AppointmentsModal({
       destination_label: selectedPlace.name,
       event_time: parsedDate.toISOString(),
       is_outdoor: isOutdoor,
+      lead_minutes: leadMinutes,
     });
 
     setTitle("");
+    setLeadMinutes(10);
     setTab("list");
   };
 
@@ -353,6 +365,28 @@ export function AppointmentsModal({
             />
           </label>
 
+          <div className="appt-field">
+            <span>Antecedência do alerta de saída</span>
+            <div
+              className="appt-lead-options"
+              role="group"
+              aria-label="Antecedência do alerta de saída"
+            >
+              {LEAD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={`appt-snooze-chip ${
+                    leadMinutes === opt.value ? "active" : ""
+                  }`}
+                  onClick={() => setLeadMinutes(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <label className="toggle-row">
             <span>
               <CloudRain size={19} /> Evento ao ar livre (alertar chuva)
@@ -488,6 +522,14 @@ export function AppointmentsModal({
                       </strong>
                     </small>
                     <small>
+                      <small>
+                        <Bell size={12} /> Alerta de saída:{" "}
+                        <strong>
+                          {appt.lead_minutes > 0
+                            ? `${appt.lead_minutes} min antes do trajeto`
+                            : "Sem antecedência extra"}
+                        </strong>
+                      </small>
                       <MapPin size={12} /> Destino: <strong>{destLabel}</strong>
                     </small>
                   </div>
