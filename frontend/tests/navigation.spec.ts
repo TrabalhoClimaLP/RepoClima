@@ -548,7 +548,10 @@ test("autocomplete debounces typing and immediate submit cancels its pending tim
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  // The fake clock keeps flowing unless paused; on a busy machine the debounce
+  // would fire between typing and clicking the magnifier.
   await page.clock.install();
+  await page.clock.pauseAt(Date.now() + 1_000);
   const input = page.getByRole("combobox", { name: "Destino", exact: true });
   await expect(
     page.getByText("Sugestões perto de você", { exact: true }),
