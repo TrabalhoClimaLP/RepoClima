@@ -73,11 +73,14 @@ export const suggestPlaces = (
   center: Coordinate,
   signal?: AbortSignal,
   explicit = false,
+  max?: number,
 ) =>
   request<Place[]>(
-    `/api/places/suggest?${new URLSearchParams({ q: query, lat: String(center.lat), lon: String(center.lon), ...(explicit ? { mode: "search" } : {}) })}`,
+    `/api/places/suggest?${new URLSearchParams({ q: query, lat: String(center.lat), lon: String(center.lon), ...(explicit ? { mode: "search" } : {}), ...(max ? { max: String(max) } : {}) })}`,
     { signal },
   );
+// How many pins the map asks for when showing search results.
+export const MAP_RESULTS = 30;
 export const fetchRadar = (signal?: AbortSignal) =>
   request<Radar>("/api/radar", { signal });
 

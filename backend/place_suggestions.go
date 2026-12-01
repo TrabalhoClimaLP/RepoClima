@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -97,6 +98,10 @@ func (c poiCategory) set() string {
 	return strings.Join(ids, ",")
 }
 
+// maxSuggestions is how many nearby places are kept per query, enough to fill
+// the map with pins; TomTom is asked for more because some are filtered out.
+const maxSuggestions = 30
+
 var bareBuildingName = regexp.MustCompile(`(?i)^(bl(?:oco)?\.?\s+[a-z0-9-]{1,4}|quadra\s+[0-9]+)$`)
 
 // TomTom files some beauty businesses under unrelated categories, such as a
@@ -119,6 +124,16 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_mode", "Modo de busca inválido.")
 		return
 	}
+	// The list shows 6 suggestions; the map asks for more pins with max (up to 30).
+	limit := 6
+	if raw := r.URL.Query().Get("max"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > maxSuggestions {
+			fail(w, 400, "invalid_max", fmt.Sprintf("O máximo de resultados deve ficar entre 1 e %d.", maxSuggestions))
+			return
+		}
+		limit = n
+	}
 	s := a.suggestions
 	if s.key == "" {
 		fail(w, 503, "suggestions_unavailable", "Busca indisponível no momento. Escolha o destino no mapa ou tente novamente.")
@@ -139,7 +154,7 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 	key := fmt.Sprintf("%s|%.4f|%.4f", cacheQuery, p.Lat, p.Lon)
 	if cached, ok := s.cache[key]; ok && time.Now().Before(cached.expires) {
-		respond(w, 200, cached.places)
+		respond(w, 200, cached.places[:min(limit, len(cached.places))])
 		return
 	}
 	if wait := time.Until(s.next); wait > 0 {
@@ -159,7 +174,7 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	} else if mode == "search" {
 		radius = 0
 	}
-	query := url.Values{"key": {s.key}, "lat": {fmt.Sprint(p.Lat)}, "lon": {fmt.Sprint(p.Lon)}, "limit": {"20"}, "language": {"pt-BR"}, "countrySet": {"BR"}}
+	query := url.Values{"key": {s.key}, "lat": {fmt.Sprint(p.Lat)}, "lon": {fmt.Sprint(p.Lon)}, "limit": {"50"}, "language": {"pt-BR"}, "countrySet": {"BR"}}
 	if radius > 0 {
 		query.Set("radius", fmt.Sprint(radius))
 	}
@@ -236,12 +251,12 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		places = append(places, Place{Name: name, Address: address, Position: point})
 	}
 	sort.SliceStable(places, func(i, j int) bool { return distance(p, places[i].Position) < distance(p, places[j].Position) })
-	if len(places) > 6 {
-		places = places[:6]
+	if len(places) > maxSuggestions {
+		places = places[:maxSuggestions]
 	}
 	if len(s.cache) >= 200 {
 		clear(s.cache)
 	}
 	s.cache[key] = placeCacheEntry{places: places, expires: time.Now().Add(10 * time.Minute)}
-	respond(w, 200, places)
+	respond(w, 200, places[:min(limit, len(places))])
 }

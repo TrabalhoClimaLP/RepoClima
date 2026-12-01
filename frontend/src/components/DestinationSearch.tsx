@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, Clock3, LocateFixed, MapPin, Search } from "lucide-react";
+import {
+  ArrowRight,
+  Clock3,
+  LocateFixed,
+  Map as MapIcon,
+  MapPin,
+  Search,
+} from "lucide-react";
 import type { Coordinate, Place } from "../types";
-import { searchPlaces, suggestPlaces } from "../lib/api";
+import { MAP_RESULTS, searchPlaces, suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
 import { Modal } from "./Modal";
 import { distance, formatDistance, formatDuration } from "../lib/navigation";
@@ -14,6 +21,7 @@ export function DestinationSearch({
   onChoose,
   onClose,
   onPickMap,
+  onShowOnMap,
 }: {
   center: Coordinate;
   located: boolean;
@@ -21,6 +29,7 @@ export function DestinationSearch({
   onChoose: (place: Place) => void;
   onClose: () => void;
   onPickMap: () => void;
+  onShowOnMap: (places: Place[], query: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Place[]>([]);
@@ -28,6 +37,7 @@ export function DestinationSearch({
   const [message, setMessage] = useState("");
   const [composing, setComposing] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [mapBusy, setMapBusy] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const recent = readPlaces("recent").slice(0, 5);
@@ -90,6 +100,29 @@ export function DestinationSearch({
     if (timer.current !== null) clearTimeout(timer.current);
     if (!composing && !locating && query.trim().length >= 3)
       void search(query.trim(), true);
+  };
+  // The list keeps a few suggestions; the map asks for many more nearby pins.
+  const showOnMap = async () => {
+    const value = query.trim();
+    controller.current?.abort();
+    const request = new AbortController();
+    controller.current = request;
+    setMapBusy(true);
+    try {
+      const places = await suggestPlaces(
+        value,
+        { lat, lon },
+        request.signal,
+        false,
+        MAP_RESULTS,
+      );
+      if (!request.signal.aborted)
+        onShowOnMap(places.length ? places : results, value);
+    } catch {
+      if (!request.signal.aborted) onShowOnMap(results, value);
+    } finally {
+      if (!request.signal.aborted) setMapBusy(false);
+    }
   };
   return (
     <Modal title="Para onde vamos?" onClose={onClose} full>
@@ -176,6 +209,17 @@ export function DestinationSearch({
         <p className="inline-message" role="status">
           Encontrando seu próximo destino…
         </p>
+      )}
+      {results.length > 0 && !busy && (
+        <button
+          type="button"
+          className="show-on-map"
+          disabled={mapBusy}
+          onClick={() => void showOnMap()}
+        >
+          {mapBusy ? <span className="spinner" /> : <MapIcon size={17} />}
+          Ver no mapa
+        </button>
       )}
       <div
         className="place-list"

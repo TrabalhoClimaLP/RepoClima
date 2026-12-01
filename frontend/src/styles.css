@@ -3199,4 +3199,54 @@ button:active:not(:disabled) {
 }
 .route-closure-note svg {
   flex-shrink: 0;
+}/* Resultados da busca como pinos no mapa, no estilo dos apps de mapa. */
+.show-on-map {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin: 4px 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #203441;
+  border: 1px solid #497c9966;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+}
+.place-pin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.place-pin svg {
+  order: 2;
+  width: 28px;
+  height: 40px;
+  filter: drop-shadow(0 2px 3px #0008);
+}
+.place-pin-label {
+  order: 1;
+  max-width: 130px;
+  margin-bottom: 2px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #15212af0;
+  border: 1px solid #3f556499;
+  color: #e9f0f4;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.place-pin:hover svg,
+.place-pin:focus-visible svg {
+  transform: scale(1.12);
+  transform-origin: bottom center;
 }
