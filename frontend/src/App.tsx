@@ -117,6 +117,7 @@ export default function App() {
   const [legendOpen, setLegendOpen] = useState(false);
   const [radar, setRadar] = useState<Radar | null>(null);
   const [radarIndex, setRadarIndex] = useState(-1);
+  const [avoidRain, setAvoidRain] = useState(initialState.filters.avoidRain);
   const [radarVisible, setRadarVisible] = useState(
     initialState.filters.radarVisible,
   );
@@ -145,7 +146,7 @@ export default function App() {
     // Caso o usuário já tenha dispensado este alerta antes, permite reexibir se voltar a disparar
     setDismissedNotifIds((prev) => prev.filter((id) => id !== alert.id));
   });
-  
+
   const activeAlertNotification =
     appointmentsState.notifications.find(
       (n) =>
@@ -158,15 +159,29 @@ export default function App() {
         (a) => a.id === activeAlertNotification.appointment_id,
       )
     : undefined;
-  
+
   const map = useRef<MapHandle>(null);
   const app = useRef<HTMLDivElement>(null);
   const sheet = useRef<HTMLElement>(null);
   const planController = useRef<AbortController | null>(null);
   const rerouteController = useRef<AbortController | null>(null);
   const spoken = useRef("");
-  const state = useRef({ screen, journey, destination, progressM, voice });
-  state.current = { screen, journey, destination, progressM, voice };
+  const state = useRef({
+    screen,
+    journey,
+    destination,
+    progressM,
+    voice,
+    avoidRain,
+  });
+  state.current = {
+    screen,
+    journey,
+    destination,
+    progressM,
+    voice,
+    avoidRain,
+  };
   const frame =
     radar?.radar.past[
       radarIndex < 0 ? radar.radar.past.length - 1 : radarIndex
@@ -185,6 +200,7 @@ export default function App() {
             : radarVisible,
         radarOpacity,
         trafficVisible: traffic.visible,
+        avoidRain,
       },
     });
   }, [
@@ -194,11 +210,19 @@ export default function App() {
     radarVisible,
     radarOpacity,
     traffic.visible,
+    avoidRain,
     screen,
   ]);
   useEffect(() => setSheetCollapsed(false), [screen, destination]);
   useEffect(() => {
-    if (driving || picking || searchOpen || menuOpen || radarOpen || trafficOpen) {
+    if (
+      driving ||
+      picking ||
+      searchOpen ||
+      menuOpen ||
+      radarOpen ||
+      trafficOpen
+    ) {
       setLegendOpen(false);
     }
   }, [driving, picking, searchOpen, menuOpen, radarOpen, trafficOpen]);
@@ -379,8 +403,17 @@ export default function App() {
           "O GPS está pouco preciso. Vá para uma área aberta e tente novamente.",
         );
       setPosition(p);
-      setBusy("Traçando sua rota e consultando o clima…");
-      const result = await planJourney(p, place.position, request.signal);
+      setBusy(
+        avoidRain
+          ? "Buscando rota sem chuva e checando vias…"
+          : "Traçando sua rota e consultando o clima…",
+      );
+      const result = await planJourney(
+        p,
+        place.position,
+        request.signal,
+        avoidRain,
+      );
       if (request.signal.aborted) return;
       setJourney(result);
       setProgressM(0);
@@ -427,6 +460,7 @@ export default function App() {
           p,
           destination.position,
           request.signal,
+          avoidRain,
         );
         if (request.signal.aborted) return;
         setJourney(result);
@@ -496,7 +530,55 @@ export default function App() {
     setRadarOpacity(DEFAULT_FILTERS.radarOpacity);
     setRadarIndex(-1);
     traffic.setVisible(DEFAULT_FILTERS.trafficVisible);
+    setAvoidRain(DEFAULT_FILTERS.avoidRain);
     setToast("Filtros de chuva e trânsito restaurados.");
+  };
+  const toggleAvoidRain = async () => {
+    const next = !avoidRain;
+    setAvoidRain(next);
+    if (screen !== "preview" || !destination || !journey) return;
+    const originPoint =
+      position ??
+      journey.route.origin_access?.requested ?? {
+        lat: journey.route.geometry.coordinates[0][1],
+        lon: journey.route.geometry.coordinates[0][0],
+      };
+    setError("");
+    planController.current?.abort();
+    const request = new AbortController();
+    planController.current = request;
+    setBusy(
+      next
+        ? "Buscando rota alternativa sem chuva…"
+        : "Recalculando rota mais rápida…",
+    );
+    try {
+      const result = await planJourney(
+        originPoint,
+        destination.position,
+        request.signal,
+        next,
+      );
+      if (request.signal.aborted) return;
+      setJourney(result);
+      setProgressM(0);
+      if (next) {
+        setToast(
+          result.route_selection?.avoided_rain
+            ? "Rota alternativa aplicada para evitar chuva."
+            : result.route_selection?.rain_points === 0
+              ? "Rota livre de chuva selecionada."
+              : "Sem alternativa seca disponível; mantendo menor exposição à chuva.",
+        );
+      }
+    } catch (e) {
+      if (!request.signal.aborted) {
+        setAvoidRain(!next);
+        setError((e as Error).message);
+      }
+    } finally {
+      if (!request.signal.aborted) setBusy("");
+    }
   };
 
   // Real GPS only: no timer, demo marker or simulated movement advances a route.
@@ -570,6 +652,7 @@ export default function App() {
               p,
               end.position,
               controller.signal,
+              state.current.avoidRain,
             );
             if (active && !controller.signal.aborted) {
               setJourney(result);
@@ -954,6 +1037,16 @@ export default function App() {
                   <span>{position ? "GPS conectado" : "Ativar GPS"}</span>
                 </button>
               </div>
+              <button
+                type="button"
+                className={`home-avoid-rain ${avoidRain ? "active" : ""}`}
+                aria-pressed={avoidRain}
+                onClick={() => setAvoidRain((v) => !v)}
+              >
+                <CloudRain size={15} />
+                <span>Evitar chuva ao traçar rotas</span>
+                <span className="toggle-pill" aria-hidden="true" />
+              </button>
             </div>
           </section>
         )}
@@ -1011,6 +1104,38 @@ export default function App() {
               </span>
             </div>
             <div id="route-sheet-details" hidden={sheetCollapsed}>
+              <button
+                type="button"
+                className={`avoid-rain-toggle ${avoidRain ? "active" : ""}`}
+                aria-pressed={avoidRain}
+                disabled={!!busy}
+                onClick={() => void toggleAvoidRain()}
+              >
+                <CloudRain size={17} />
+                <span>
+                  <strong>Evitar chuva</strong>
+                  <small>
+                    {avoidRain
+                      ? journey.route_selection?.avoided_rain
+                        ? "Rota alternativa aplicada para desviar da chuva"
+                        : journey.route_selection &&
+                            journey.route_selection.rain_points > 0
+                          ? "Menor exposição à chuva disponível"
+                          : "Priorizando trajetos sem chuva"
+                      : "Buscar rotas alternativas para fugir da chuva"}
+                  </small>
+                </span>
+                <span className="toggle-pill" aria-hidden="true" />
+              </button>
+              {journey.route_selection?.avoided_closure && (
+                <div className="route-closure-note" role="status">
+                  <CarFront size={16} />
+                  <span>
+                    Via fechada detectada na rota principal — desvio aplicado
+                    via TomTom.
+                  </span>
+                </div>
+              )}
               {traffic.status?.configured && (
                 <button
                   className="route-traffic-note"
@@ -1606,7 +1731,9 @@ export default function App() {
           onSnooze={async (appt, notif, minutes: SnoozeMinutes) => {
             try {
               await appointmentsState.snooze(appt.id, minutes, notif.type);
-              setDismissedNotifIds((prev) => prev.filter((id) => id !== notif.id));
+              setDismissedNotifIds((prev) =>
+                prev.filter((id) => id !== notif.id),
+              );
               setToast(`Alerta silenciado por ${minutes} min.`);
             } catch (e) {
               setToast((e as Error).message);
@@ -1627,7 +1754,6 @@ export default function App() {
             setToast("Compromisso dispensado e excluído.");
           }}
         />
-
       </div>
     </div>
   );

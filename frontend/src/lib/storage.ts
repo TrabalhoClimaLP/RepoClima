@@ -14,6 +14,7 @@ export interface AppState {
     radarVisible: boolean;
     radarOpacity: number;
     trafficVisible: boolean;
+    avoidRain: boolean;
   };
   map: MapView;
 }
@@ -21,6 +22,7 @@ export const DEFAULT_FILTERS = {
   radarVisible: true,
   radarOpacity: 0.64,
   trafficVisible: true,
+  avoidRain: false,
 };
 const DEFAULT_MAP: MapView = {
   lat: -15.791,
@@ -96,6 +98,10 @@ function normalize(value: unknown): AppState {
         typeof filters.trafficVisible === "boolean"
           ? filters.trafficVisible
           : DEFAULT_FILTERS.trafficVisible,
+      avoidRain:
+        typeof filters.avoidRain === "boolean"
+          ? filters.avoidRain
+          : DEFAULT_FILTERS.avoidRain,
     },
     map: {
       lat: bounded(map.lat, -85, 85, DEFAULT_MAP.lat),

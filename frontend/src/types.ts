@@ -64,6 +64,27 @@ export interface RoadRoute {
   duration_s: number;
   steps: Maneuver[];
 }
+
+export interface RouteSelection {
+  avoid_rain: boolean;
+  alternatives_evaluated: number;
+  selected_index: number;
+  avoided_rain: boolean;
+  avoided_closure: boolean;
+  closed_segments: number;
+  rain_points: number;
+  unknown_points: number;
+  total_rain_rate_mmh: number;
+}
+export interface Journey {
+  traffic?: TrafficReport;
+  route: RoadRoute;
+  weather: WeatherSample[];
+  partial: boolean;
+  generated_at: string;
+  route_selection?: RouteSelection;
+}
+
 export interface Journey {
   traffic?: TrafficReport;
   route: RoadRoute;

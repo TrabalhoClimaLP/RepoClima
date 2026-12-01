@@ -42,6 +42,7 @@ export const planJourney = (
   origin: Coordinate,
   destination: Coordinate,
   signal?: AbortSignal,
+  avoidRain = false,
 ) =>
   request<Journey>("/api/route-weather", {
     method: "POST",
@@ -50,6 +51,7 @@ export const planJourney = (
     body: JSON.stringify({
       origin: { lat: origin.lat, lon: origin.lon },
       destination: { lat: destination.lat, lon: destination.lon },
+      ...(avoidRain ? { avoid_rain: true } : {}),
     }),
     signal,
   });

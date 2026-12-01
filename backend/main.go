@@ -362,7 +362,8 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid_coordinates", err.Error())
 		return
 	}
-	candidates, err := a.routeCandidates(r.Context(), points, request.AvoidRain)
+	needAlternatives := request.AvoidRain || a.traffic.configured()
+	candidates, err := a.routeCandidates(r.Context(), points, needAlternatives)
 	if err != nil {
 		if r.Context().Err() != nil {
 			fail(w, 504, "timeout", "O cálculo demorou demais. Tente novamente.")
@@ -372,32 +373,7 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var route Route
-	var weather []WeatherSample
-	var selection *RouteSelection
-	var traffic TrafficReport
-	var trafficWork sync.WaitGroup
-
-	if request.AvoidRain && len(candidates) > 1 {
-		// Com filtro climático ativo, escolhe primeiro a rota vencedora e só então consulta o tráfego dela.
-		route, weather, selection = a.evaluateRouteAlternatives(r.Context(), candidates, request.Samples, true)
-		trafficPoints := make([]TrafficInput, 0, 6)
-		for _, point := range sampleRoute(route.Geometry.Coordinates, min(6, len(weather))) {
-			trafficPoints = append(trafficPoints, TrafficInput{Position: point.Position, DistanceM: point.DistanceM})
-		}
-		traffic = a.traffic.report(r.Context(), trafficPoints)
-	} else {
-		route = candidates[0]
-		samples := routeSamples(route, request.Samples)
-		trafficPoints := make([]TrafficInput, 0, 6)
-		for _, point := range sampleRoute(route.Geometry.Coordinates, min(6, len(samples))) {
-			trafficPoints = append(trafficPoints, TrafficInput{Position: point.Position, DistanceM: point.DistanceM})
-		}
-		trafficWork.Add(1)
-		go func() { defer trafficWork.Done(); traffic = a.traffic.report(r.Context(), trafficPoints) }()
-		route, weather, selection = a.evaluateRouteAlternatives(r.Context(), candidates[:1], request.Samples, request.AvoidRain)
-		trafficWork.Wait()
-	}
+	route, weather, traffic, selection := a.selectBestRoute(r.Context(), candidates, request.Samples, request.AvoidRain)
 
 	result := RouteResponse{
 		Route:          route,

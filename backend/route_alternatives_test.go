@@ -19,6 +19,17 @@ func weatherPointJSON(at int64, code int, mm float64, intervalS int) string {
 	)
 }
 
+func trafficSegmentJSON(lat, lon float64, closed bool) string {
+	speed := 60.0
+	if closed {
+		speed = 0
+	}
+	return fmt.Sprintf(
+		`{"flowSegmentData":{"currentSpeed":%g,"freeFlowSpeed":80,"currentTravelTime":60,"freeFlowTravelTime":60,"confidence":1,"roadClosure":%t,"coordinates":{"coordinate":[{"latitude":%f,"longitude":%f},{"latitude":%f,"longitude":%f}]}}}`,
+		speed, closed, lat, lon-0.0002, lat, lon+0.0002,
+	)
+}
+
 func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 	recentAt := now.Add(-5 * time.Minute).Unix()
@@ -34,8 +45,6 @@ func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T)
 			if r.URL.Query().Get("alternatives") == "true" {
 				sawAlternatives.Store(true)
 			}
-			// Rota 0 (mais rápida, 400s): passa por lat -15.790 (com chuva)
-			// Rota 1 (um pouco mais longa, 520s): passa por lat -15.810 (seca)
 			fmt.Fprint(w, `{"code":"Ok","routes":[
 				{"distance":2000,"duration":400,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.79],[-47.90,-15.80]]},"legs":[]},
 				{"distance":2400,"duration":520,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.81],[-47.90,-15.80]]},"legs":[]}
@@ -46,7 +55,6 @@ func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T)
 			out := make([]string, len(lats))
 			for i, rawLat := range lats {
 				lat, _ := strconv.ParseFloat(rawLat, 64)
-				// Meio da rota 0 (~ -15.79..-15.795) chove; rota 1 (~ -15.81) está seca.
 				if lat > -15.796 && lat < -15.789 && i > 0 {
 					out[i] = weatherPointJSON(recentAt, 61, 2.0, 900)
 				} else {
@@ -66,6 +74,7 @@ func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T)
 	a.osrmURL = provider.URL
 	a.weatherURL = provider.URL
 	a.metURL = "off"
+	a.traffic.key = ""
 	a.http = provider.Client()
 	a.now = func() time.Time { return now }
 
@@ -88,8 +97,6 @@ func TestAvoidRainSelectsDryAlternativeAndDeduplicatesSharedPoints(t *testing.T)
 	if data.RouteSelection == nil || !data.RouteSelection.AvoidedRain || data.RouteSelection.SelectedIndex != 1 || data.RouteSelection.AlternativesEvaluated != 2 || data.RouteSelection.RainPoints != 0 {
 		t.Fatalf("unexpected route_selection: %+v", data.RouteSelection)
 	}
-	// Origem e destino são compartilhados entre as 2 rotas, então devem ser consultados uma única vez.
-	// Rota 0: 3 pontos (0, 1km, 2km). Rota 1: 4 pontos (0, 1km, 2km, 2.4km). 2 compartilhados -> 5 únicos.
 	if got := weatherPointsQueried.Load(); got != 5 {
 		t.Fatalf("expected 5 deduplicated weather coordinates, got %d", got)
 	}
@@ -114,10 +121,8 @@ func TestAvoidRainPicksLeastWetWhenAllAlternativesHaveRain(t *testing.T) {
 			for i, rawLat := range lats {
 				lat, _ := strconv.ParseFloat(rawLat, 64)
 				if lat < -15.805 {
-					// Alternativa: garoa leve (0.2 mm em 900s = 0.8 mm/h)
 					out[i] = weatherPointJSON(recentAt, 51, 0.2, 900)
 				} else if lat > -15.796 && i > 0 {
-					// Principal: chuva forte (4.0 mm em 900s = 16 mm/h)
 					out[i] = weatherPointJSON(recentAt, 65, 4.0, 900)
 				} else {
 					out[i] = weatherPointJSON(recentAt, 3, 0, 900)
@@ -132,6 +137,7 @@ func TestAvoidRainPicksLeastWetWhenAllAlternativesHaveRain(t *testing.T) {
 	a.osrmURL = provider.URL
 	a.weatherURL = provider.URL
 	a.metURL = "off"
+	a.traffic.key = ""
 	a.http = provider.Client()
 	a.now = func() time.Time { return now }
 
@@ -149,6 +155,152 @@ func TestAvoidRainPicksLeastWetWhenAllAlternativesHaveRain(t *testing.T) {
 	}
 }
 
+func TestAvoidClosureSelectsOpenAlternativeWithoutAvoidRain(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	recentAt := now.Add(-5 * time.Minute).Unix()
+
+	var sawAlternatives atomic.Bool
+
+	osrm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/nearest/") {
+			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"Eixão"}]}`)
+			return
+		}
+		if r.URL.Query().Get("alternatives") == "true" {
+			sawAlternatives.Store(true)
+		}
+		// Rota 0 (Eixão, 360s, passa por lat -15.75): fechada no domingo.
+		// Rota 1 (Eixinho/L2, 480s, passa por lat -15.83): aberta.
+		fmt.Fprint(w, `{"code":"Ok","routes":[
+			{"distance":2000,"duration":360,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.75],[-47.90,-15.79]]},"legs":[]},
+			{"distance":2400,"duration":480,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.83],[-47.90,-15.79]]},"legs":[]}
+		]}`)
+	}))
+	defer osrm.Close()
+
+	weather := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lats := strings.Split(r.URL.Query().Get("latitude"), ",")
+		out := make([]string, len(lats))
+		for i := range lats {
+			out[i] = weatherPointJSON(recentAt, 0, 0, 900)
+		}
+		if len(out) == 1 {
+			fmt.Fprint(w, out[0])
+			return
+		}
+		fmt.Fprint(w, "["+strings.Join(out, ",")+"]")
+	}))
+	defer weather.Close()
+
+	tomtom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		latStr, lonStr, _ := strings.Cut(r.URL.Query().Get("point"), ",")
+		lat, _ := strconv.ParseFloat(latStr, 64)
+		lon, _ := strconv.ParseFloat(lonStr, 64)
+		closed := lat > -15.77
+		fmt.Fprint(w, trafficSegmentJSON(lat, lon, closed))
+	}))
+	defer tomtom.Close()
+
+	a := newAPI()
+	a.osrmURL = osrm.URL
+	a.weatherURL = weather.URL
+	a.metURL = "off"
+	a.traffic.key = "test-tomtom-key"
+	a.traffic.baseURL = tomtom.URL
+	a.now = func() time.Time { return now }
+
+	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
+		`{"origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.79,"lon":-47.90}}`)
+	if resp.Code != 200 {
+		t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var data RouteResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &data); err != nil {
+		t.Fatal(err)
+	}
+	if !sawAlternatives.Load() {
+		t.Fatal("expected alternatives=true when TomTom traffic is configured")
+	}
+	if data.Route.DurationS != 480 {
+		t.Fatalf("expected open alternative (480s), got %.0fs", data.Route.DurationS)
+	}
+	if data.RouteSelection == nil || !data.RouteSelection.AvoidedClosure || data.RouteSelection.ClosedSegments != 0 || data.RouteSelection.SelectedIndex != 1 {
+		t.Fatalf("unexpected route_selection: %+v", data.RouteSelection)
+	}
+}
+
+func TestAvoidRainAndClosurePrioritizesOpenRoadOverDryClosedRoad(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	recentAt := now.Add(-5 * time.Minute).Unix()
+
+	osrm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/nearest/") {
+			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"Eixão"}]}`)
+			return
+		}
+		// Rota 0 (350s, passa por lat -15.75): seca, mas FECHADA.
+		// Rota 1 (420s, passa por lat -15.83): aberta, mas com CHUVA.
+		// Rota 2 (500s, passa por lat -15.79): aberta e SECA.
+		fmt.Fprint(w, `{"code":"Ok","routes":[
+			{"distance":2000,"duration":350,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.75],[-47.90,-15.79]]},"legs":[]},
+			{"distance":2000,"duration":420,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.83],[-47.90,-15.79]]},"legs":[]},
+			{"distance":2000,"duration":500,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.79],[-47.90,-15.79]]},"legs":[]}
+		]}`)
+	}))
+	defer osrm.Close()
+
+	weather := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lats := strings.Split(r.URL.Query().Get("latitude"), ",")
+		out := make([]string, len(lats))
+		for i, rawLat := range lats {
+			lat, _ := strconv.ParseFloat(rawLat, 64)
+			if lat < -15.81 {
+				out[i] = weatherPointJSON(recentAt, 61, 1.8, 900)
+			} else {
+				out[i] = weatherPointJSON(recentAt, 0, 0, 900)
+			}
+		}
+		if len(out) == 1 {
+			fmt.Fprint(w, out[0])
+			return
+		}
+		fmt.Fprint(w, "["+strings.Join(out, ",")+"]")
+	}))
+	defer weather.Close()
+
+	tomtom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		latStr, lonStr, _ := strings.Cut(r.URL.Query().Get("point"), ",")
+		lat, _ := strconv.ParseFloat(latStr, 64)
+		lon, _ := strconv.ParseFloat(lonStr, 64)
+		closed := lat > -15.77
+		fmt.Fprint(w, trafficSegmentJSON(lat, lon, closed))
+	}))
+	defer tomtom.Close()
+
+	a := newAPI()
+	a.osrmURL = osrm.URL
+	a.weatherURL = weather.URL
+	a.metURL = "off"
+	a.traffic.key = "test-tomtom-key"
+	a.traffic.baseURL = tomtom.URL
+	a.now = func() time.Time { return now }
+
+	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
+		`{"origin":{"lat":-15.79,"lon":-47.88},"destination":{"lat":-15.79,"lon":-47.90},"avoid_rain":true}`)
+	if resp.Code != 200 {
+		t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+	}
+
+	var data RouteResponse
+	if err := json.Unmarshal(resp.Body.Bytes(), &data); err != nil {
+		t.Fatal(err)
+	}
+	if data.Route.DurationS != 500 || data.RouteSelection == nil || data.RouteSelection.SelectedIndex != 2 || !data.RouteSelection.AvoidedClosure || data.RouteSelection.ClosedSegments != 0 || data.RouteSelection.RainPoints != 0 {
+		t.Fatalf("expected open and dry route (index 2, 500s), got duration=%.0f selection=%+v", data.Route.DurationS, data.RouteSelection)
+	}
+}
+
 func TestAvoidRainFollowsTwoSourceConsensus(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 	recentAt := now.Add(-5 * time.Minute).Unix()
@@ -159,7 +311,6 @@ func TestAvoidRainFollowsTwoSourceConsensus(t *testing.T) {
 			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"Via"}]}`)
 			return
 		}
-		// Rota 0 (400s): passa por lat -15.77; Rota 1 (520s): passa por lat -15.83.
 		fmt.Fprint(w, `{"code":"Ok","routes":[
 			{"distance":2000,"duration":400,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.77],[-47.90,-15.80]]},"legs":[]},
 			{"distance":2400,"duration":520,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.89,-15.83],[-47.90,-15.80]]},"legs":[]}
@@ -167,7 +318,6 @@ func TestAvoidRainFollowsTwoSourceConsensus(t *testing.T) {
 	}))
 	defer osrm.Close()
 
-	// Open-Meteo indica chuva apenas no trecho norte (lat > -15.785).
 	openMeteo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lats := strings.Split(r.URL.Query().Get("latitude"), ",")
 		out := make([]string, len(lats))
@@ -213,6 +363,7 @@ func TestAvoidRainFollowsTwoSourceConsensus(t *testing.T) {
 			a.osrmURL = osrm.URL
 			a.weatherURL = openMeteo.URL
 			a.metURL = met.URL
+			a.traffic.key = ""
 			a.now = func() time.Time { return now }
 
 			resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
@@ -273,6 +424,7 @@ func TestAvoidRainFallsBackToSecondSourceWhenPrimaryFails(t *testing.T) {
 	a.osrmURL = osrm.URL
 	a.weatherURL = primaryDown.URL
 	a.metURL = met.URL
+	a.traffic.key = ""
 	a.now = func() time.Time { return now }
 
 	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
@@ -297,6 +449,14 @@ func TestRouteRankingTreatsMissingAndStaleWeatherAsUnknown(t *testing.T) {
 	fresh := now.Add(-10 * time.Minute)
 	stale := now.Add(-45 * time.Minute)
 
+	dryClosed := evaluatedRoute{
+		index:          0,
+		route:          Route{DurationS: 200},
+		closedSegments: 1,
+		score: scoreRouteWeather([]WeatherSample{
+			{Weather: &WeatherData{Raining: false, At: fresh, IntervalS: 900}},
+		}, now),
+	}
 	dryConfirmed := evaluatedRoute{
 		index: 1,
 		route: Route{DurationS: 500},
@@ -335,6 +495,9 @@ func TestRouteRankingTreatsMissingAndStaleWeatherAsUnknown(t *testing.T) {
 		}, now),
 	}
 
+	if !betterRouteCandidate(activeRain, dryClosed) {
+		t.Fatal("open rainy route should still beat a closed road")
+	}
 	if !betterRouteCandidate(dryConfirmed, dryWithUnknown) {
 		t.Fatal("confirmed dry route should beat partial-unknown route")
 	}
@@ -373,6 +536,7 @@ func TestDefaultRouteRequestDoesNotEnableAlternatives(t *testing.T) {
 	a.osrmURL = provider.URL
 	a.weatherURL = provider.URL
 	a.metURL = "off"
+	a.traffic.key = ""
 	a.http = provider.Client()
 
 	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather",
@@ -385,9 +549,9 @@ func TestDefaultRouteRequestDoesNotEnableAlternatives(t *testing.T) {
 		t.Fatal(err)
 	}
 	if sawAlternatives.Load() {
-		t.Fatal("alternatives=true should not be sent when avoid_rain is false")
+		t.Fatal("alternatives=true should not be sent when avoid_rain is false and TomTom is not configured")
 	}
 	if data.RouteSelection != nil {
-		t.Fatalf("route_selection should be omitted when avoid_rain is false: %+v", data.RouteSelection)
+		t.Fatalf("route_selection should be omitted when avoid_rain is false and no closure is present: %+v", data.RouteSelection)
 	}
 }
