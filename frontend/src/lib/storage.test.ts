@@ -39,6 +39,7 @@ it("restores layers and camera while keeping GPS metadata out of persisted place
     radarVisible: false,
     radarOpacity: 0.35,
     trafficVisible: false,
+    avoidRain: true,
   };
   state.map = { lat: -16, lon: -48, zoom: 16, bearing: 130, pitch: 40 };
   state.saved = [
