@@ -668,6 +668,7 @@ test("drawer clears only history and restores persisted layer preferences", asyn
     radarVisible: true,
     radarOpacity: 0.64,
     trafficVisible: true,
+    avoidRain: false,
   });
   expect(state.map.bearing).toBeCloseTo(90);
   expect(state.map.pitch).toBeCloseTo(20);
