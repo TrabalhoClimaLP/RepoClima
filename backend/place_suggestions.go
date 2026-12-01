@@ -45,6 +45,20 @@ var poiCategories = []poiCategory{
 	{ids: []int{7332005}, aliases: []string{"mercado", "mercados", "supermercado", "supermercados", "mercadospertodemim"}, minPrefix: 3, radiusM: 5000},
 	{ids: []int{9361023}, aliases: []string{"mercearia", "mercearias"}, minPrefix: 3, radiusM: 5000},
 	{ids: []int{7326}, aliases: []string{"farmacia", "farmacias", "drogaria", "drogarias"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7311}, aliases: []string{"posto", "postos", "postodegasolina", "postodecombustivel", "gasolina", "combustivel"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{9361018}, aliases: []string{"padaria", "padarias", "panificadora"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7321}, aliases: []string{"hospital", "hospitais", "prontosocorro"}, minPrefix: 4, radiusM: 15000},
+	{ids: []int{7315015}, aliases: []string{"lanchonete", "lanchonetes", "fastfood"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7315}, aliases: []string{"restaurante", "restaurantes"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{9376002, 9376006}, aliases: []string{"cafe", "cafes", "cafeteria", "cafeterias"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7328}, aliases: []string{"banco", "bancos"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7397}, aliases: []string{"caixaeletronico", "caixaseletronicos", "24horas"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7313, 7369}, aliases: []string{"estacionamento", "estacionamentos"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7320002}, aliases: []string{"academia", "academias"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7310004}, aliases: []string{"oficina", "oficinas", "oficinamecanica", "mecanico", "mecanica"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{9361064}, aliases: []string{"petshop", "petshops"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{9379004}, aliases: []string{"bar", "bares"}, minPrefix: 4, radiusM: 5000},
+	{ids: []int{7373}, aliases: []string{"shopping", "shoppings"}, minPrefix: 4, radiusM: 15000},
 }
 
 var foldAccents = strings.NewReplacer("á", "a", "à", "a", "â", "a", "ã", "a", "é", "e", "ê", "e", "í", "i", "ó", "o", "ô", "o", "õ", "o", "ú", "u", "ü", "u", "ç", "c", "-", "")
