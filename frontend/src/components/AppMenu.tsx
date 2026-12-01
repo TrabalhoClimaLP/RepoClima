@@ -43,7 +43,7 @@ export function AppMenu({
     action();
   };
   return (
-    <Modal title="Menu do RepoClima" onClose={onClose} drawer>
+    <Modal title="Menu do Paondi?" onClose={onClose} drawer>
       <p className="menu-intro">Seu próximo caminho começa aqui.</p>
       <nav className="drawer-links" aria-label="Atalhos do aplicativo">
         <button onClick={() => open(onSearch)}>
@@ -73,7 +73,7 @@ export function AppMenu({
         </button>
         <button onClick={() => open(onAbout)}>
           <Info size={20} />
-          Sobre o RepoClima
+          Sobre o paondi?
         </button>
       </nav>
       <div className="drawer-data">

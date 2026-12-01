@@ -77,7 +77,7 @@ func TestHandlerStartsAndValidatesRequests(t *testing.T) {
 func TestWorkerPoolIsConcurrentBoundedOrderedAndCached(t *testing.T) {
 	var active, maximum, calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.UserAgent(), "RepoClima/") {
+		if !strings.HasPrefix(r.UserAgent(), "Paondi/") {
 			t.Error("missing provider identification")
 		}
 		calls.Add(1)

@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-const userAgent = "RepoClima/1.0 (+https://github.com/TrabalhoClimaLP/RepoClima)"
+const userAgent = "Paondi/1.0 (+https://github.com/TrabalhoClimaLP/RepoClima)"
 
 type Coordinate struct {
 	Lat float64 `json:"lat"`
@@ -203,7 +203,7 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
-	log.Printf("RepoClima API: http://%s", *addr)
+	log.Printf("Paondi? API: http://%s", *addr)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}

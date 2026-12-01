@@ -1,4 +1,4 @@
-# RepoClima mobile
+# Paondi? mobile
 
 MVP de navegação inspirado no Waze: escolha um destino, calcule o caminho a
 partir do GPS e toque em **Iniciar trajeto**. O aplicativo acompanha sua posição,

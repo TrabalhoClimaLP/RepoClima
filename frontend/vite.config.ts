@@ -24,8 +24,8 @@ export default defineConfig({
       ],
       manifest: {
         id: "/",
-        name: "RepoClima — Navegação e clima",
-        short_name: "RepoClima",
+        name: "Paondi? — Navegação e clima",
+        short_name: "Paondi?",
         lang: "pt-BR",
         description: "GPS, rotas e radar de chuva no seu caminho.",
         start_url: "/",

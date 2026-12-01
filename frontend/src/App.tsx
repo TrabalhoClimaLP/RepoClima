@@ -6,6 +6,7 @@ import {
   ArrowUpLeft,
   ArrowUpRight,
   Bell,
+  Binoculars,
   Bookmark,
   CalendarClock,
   Check,
@@ -782,12 +783,12 @@ export default function App() {
           <button
             className="wordmark"
             onClick={() => setAboutOpen(true)}
-            aria-label="Sobre o RepoClima"
+            aria-label="Sobre o Paondi?"
           >
             <span className="brand-mark small">
-              r<span>c</span>
+              <Binoculars size={18} strokeWidth={2.2} />
             </span>
-            repo<b>clima</b>
+            <b>Paondi?</b>
           </button>
           <div style={{ display: "flex", gap: 8 }}>
             <button
@@ -1625,10 +1626,10 @@ export default function App() {
           </Modal>
         )}
         {aboutOpen && (
-          <Modal title="Prazer, RepoClima" onClose={() => setAboutOpen(false)}>
+          <Modal title="Prazer, Paondi?" onClose={() => setAboutOpen(false)}>
             <div className="about-hero">
               <span className="brand-mark">
-                r<span>c</span>
+                <Binoculars size={34} strokeWidth={2} />
               </span>
               <h3>
                 Seu copiloto.
