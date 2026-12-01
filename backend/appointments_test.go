@@ -122,6 +122,7 @@ func TestAppointmentWorkerPoolAlertsAndDeduplication(t *testing.T) {
 		Destination: Coordinate{Lat: -15.80, Lon: -47.90},
 		EventTime:   now.Add(35 * time.Minute),
 		IsOutdoor:   true,
+		LeadMinutes: 10,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -610,5 +611,81 @@ func TestWeatherAlertSnoozeAndPermanentDismiss(t *testing.T) {
 	api.checkAppointments(context.Background(), now.Add(5*time.Minute))
 	if len(store.listNotifications()) != 0 {
 		t.Fatalf("alerta de chuva dispensado permanentemente não deveria reaparecer")
+	}
+}
+
+func TestAppointmentConfigurableLeadTime(t *testing.T) {
+	t.Setenv("APPOINTMENTS_FILE", filepath.Join(t.TempDir(), "appointments.json"))
+
+	// Mock OSRM retornando trajeto de exatamente 15 minutos (900 segundos)
+	osrmSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/nearest/"):
+			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.88,-15.79],"name":"Via inicial"}]}`)
+		default:
+			fmt.Fprint(w, `{"code":"Ok","routes":[{"distance":8000,"duration":900,"geometry":{"type":"LineString","coordinates":[[-47.88,-15.79],[-47.90,-15.80]]},"legs":[]}]}`)
+		}
+	}))
+	defer osrmSrv.Close()
+
+	a := newAPI()
+	a.osrmURL = osrmSrv.URL
+	a.http = osrmSrv.Client()
+	handler := a.handler(t.TempDir())
+
+	now := time.Now().UTC()
+	eventTime := now.Add(40 * time.Minute).Format(time.RFC3339)
+
+	// 1. Deve rejeitar valores não permitidos (400 Bad Request)
+	for _, invalidLead := range []int{-5, 7, 20, 45, 90} {
+		badPayload := fmt.Sprintf(`{
+			"title": "Teste Inválido",
+			"origin": {"lat": -15.79, "lon": -47.88},
+			"destination": {"lat": -15.80, "lon": -47.90},
+			"event_time": %q,
+			"lead_minutes": %d
+		}`, eventTime, invalidLead)
+
+		if res := call(t, handler, "POST", "/api/appointments", badPayload); res.Code != http.StatusBadRequest {
+			t.Fatalf("esperado 400 para lead_minutes=%d, recebido %d: %s", invalidLead, res.Code, res.Body.String())
+		}
+	}
+
+	// 2. Deve aceitar todas as opções válidas (0, 5, 10, 15, 30, 60)
+	for _, validLead := range []int{0, 5, 10, 15, 30, 60} {
+		payload := fmt.Sprintf(`{
+			"title": "Compromisso %d min",
+			"origin": {"lat": -15.79, "lon": -47.88},
+			"destination": {"lat": -15.80, "lon": -47.90},
+			"event_time": %q,
+			"lead_minutes": %d
+		}`, validLead, eventTime, validLead)
+
+		res := call(t, handler, "POST", "/api/appointments", payload)
+		if res.Code != http.StatusCreated {
+			t.Fatalf("esperado 201 para lead_minutes=%d, recebido %d: %s", validLead, res.Code, res.Body.String())
+		}
+		var created Appointment
+		if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
+			t.Fatal(err)
+		}
+		if created.LeadMinutes != validLead {
+			t.Fatalf("esperado LeadMinutes=%d, obtido %d", validLead, created.LeadMinutes)
+		}
+	}
+
+	// 3. Verifica disparo seletivo no scheduler (evento em 40 min, trajeto de 15 min):
+	// - lead_minutes=0  -> precisa sair em 25 min (NÃO dispara)
+	// - lead_minutes=5  -> precisa sair em 20 min (NÃO dispara)
+	// - lead_minutes=10 -> precisa sair em 15 min (NÃO dispara)
+	// - lead_minutes=15 -> precisa sair em 10 min (NÃO dispara)
+	// - lead_minutes=30 -> precisa sair há 5 min  (DISPARA)
+	// - lead_minutes=60 -> precisa sair há 35 min (DISPARA)
+	a.checkAppointments(context.Background(), now)
+
+	notifs := a.appointments.listNotifications()
+	if len(notifs) != 2 {
+		t.Fatalf("esperado exatamente 2 notificações (30 min e 60 min), obtido %d: %+v", len(notifs), notifs)
 	}
 }
