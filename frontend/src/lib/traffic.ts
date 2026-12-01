@@ -146,3 +146,62 @@ export function routeTrafficFeatures(
       ),
     );
 }
+
+function lineLengthM(line: LonLat[]) {
+  let total = 0;
+  for (let i = 1; i < line.length; i++) {
+    const [x, y] = toMetres(line[i], line[i - 1]);
+    total += Math.hypot(x, y);
+  }
+  return total;
+}
+
+export interface TrafficDelay {
+  delayS: number; // extra time over free flow on the stretches TomTom measured
+  measured: boolean; // TomTom answered for at least one point of the route
+  closedAhead: boolean; // a closed stretch has no speed: warned, not timed
+}
+
+// Delay caused by traffic, added to OSRM's free-flow duration. For each fresh
+// TomTom segment, only the metres that lie on the route count:
+// metres × (1 / current speed − 1 / free-flow speed). `fromM` skips the
+// stretches already driven past during navigation.
+export function routeTrafficDelay(
+  report: TrafficReport | null,
+  route: LonLat[] | undefined,
+  fromM = 0,
+  now = Date.now(),
+): TrafficDelay {
+  const result = { delayS: 0, measured: false, closedAhead: false };
+  if (!report || !route || route.length < 2) return result;
+  const seen = new Set<string>();
+  for (const sample of report.samples) {
+    if (!freshTrafficSample(sample, now)) continue;
+    result.measured = true;
+    const flow = sample.flow!;
+    const key = JSON.stringify([
+      flow.geometry.coordinates[0],
+      flow.geometry.coordinates.at(-1),
+    ]);
+    if (seen.has(key)) continue; // two points on one TomTom segment
+    seen.add(key);
+    const metres = routeStretchesAlong(route, flow.geometry.coordinates).reduce(
+      (sum, stretch) => sum + lineLengthM(stretch),
+      0,
+    );
+    if (!metres || sample.distance_m + metres < fromM) continue;
+    if (
+      flow.road_closure ||
+      flow.severity === "closed" ||
+      flow.current_speed_kmh <= 0
+    ) {
+      result.closedAhead = true;
+      continue;
+    }
+    const current = flow.current_speed_kmh / 3.6;
+    const free = Math.max(current, flow.free_flow_speed_kmh / 3.6);
+    result.delayS += metres * (1 / current - 1 / free);
+  }
+  result.delayS = Math.round(result.delayS);
+  return result;
+}

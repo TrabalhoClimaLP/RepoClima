@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   freshTrafficSample,
   routeStretchesAlong,
+  routeTrafficDelay,
   routeTrafficFeatures,
   trafficAhead,
   trafficSummary,
@@ -147,5 +148,71 @@ describe("traffic drawn on the route", () => {
     expect(features).toHaveLength(1);
     expect(features[0].properties.severity).toBe("heavy");
     expect(routeTrafficFeatures(report, undefined, now)).toEqual([]);
+  });
+});
+
+describe("arrival time with traffic", () => {
+  // Straight route east of about 535 m.
+  const route = [
+    [-47.88, -15.79],
+    [-47.875, -15.79],
+  ];
+  const segment = (
+    speed: number,
+    extra: Partial<NonNullable<TrafficSample["flow"]>> = {},
+    distance_m = 0,
+  ) =>
+    ({
+      ...sample,
+      distance_m,
+      flow: {
+        ...sample.flow!,
+        current_speed_kmh: speed,
+        free_flow_speed_kmh: 60,
+        geometry: { type: "LineString", coordinates: route },
+        ...extra,
+      },
+    }) as TrafficSample;
+  const reportOf = (...samples: TrafficSample[]) =>
+    ({ ...report, samples }) as TrafficReport;
+
+  it("adds the time lost on the measured stretches to the free-flow duration", () => {
+    // ~535 m at 12 km/h instead of 60 km/h: 535 × (1/3.33 − 1/16.7) ≈ 128 s.
+    const delay = routeTrafficDelay(reportOf(segment(12)), route, 0, now);
+    expect(delay.measured).toBe(true);
+    expect(delay.delayS).toBeGreaterThan(115);
+    expect(delay.delayS).toBeLessThan(140);
+    // Two points on the same TomTom segment count once.
+    expect(
+      routeTrafficDelay(reportOf(segment(12), segment(12)), route, 0, now)
+        .delayS,
+    ).toBe(delay.delayS);
+  });
+
+  it("adds nothing for free flow, a closed road or a stretch already driven", () => {
+    expect(routeTrafficDelay(reportOf(segment(60)), route, 0, now).delayS).toBe(
+      0,
+    );
+    const closed = routeTrafficDelay(
+      reportOf(segment(0, { road_closure: true, severity: "closed" })),
+      route,
+      0,
+      now,
+    );
+    expect(closed).toEqual({ delayS: 0, measured: true, closedAhead: true });
+    expect(
+      routeTrafficDelay(reportOf(segment(12)), route, 2000, now).delayS,
+    ).toBe(0);
+  });
+
+  it("says when TomTom measured nothing", () => {
+    const stale = segment(12, {
+      queried_at: new Date(now - 600_000).toISOString(),
+    });
+    expect(routeTrafficDelay(reportOf(stale), route, 0, now)).toEqual({
+      delayS: 0,
+      measured: false,
+      closedAhead: false,
+    });
   });
 });
