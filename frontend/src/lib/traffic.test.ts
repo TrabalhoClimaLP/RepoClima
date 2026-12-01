@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { freshTrafficSample, trafficAhead, trafficSummary } from "./traffic";
+import {
+  freshTrafficSample,
+  routeStretchesAlong,
+  routeTrafficFeatures,
+  trafficAhead,
+  trafficSummary,
+} from "./traffic";
 import type { TrafficReport, TrafficSample } from "../types";
 
 const now = Date.parse("2026-11-11T13:00:00Z");
@@ -69,5 +75,77 @@ describe("traffic quality and navigation warnings", () => {
         now,
       ),
     ).toBe("Bloqueio próximo ao trajeto");
+  });
+});
+
+describe("traffic drawn on the route", () => {
+  // Route east along one road for ~535 m, then south.
+  const route = [
+    [-47.88, -15.79],
+    [-47.875, -15.79],
+    [-47.875, -15.795],
+  ];
+  const along = (coordinates: number[][], severity = "heavy") =>
+    ({
+      ...sample,
+      flow: {
+        ...sample.flow!,
+        severity,
+        geometry: { type: "LineString", coordinates },
+      },
+    }) as TrafficSample;
+
+  it("clips a TomTom segment that runs past the turn to the route", () => {
+    const stretches = routeStretchesAlong(route, [
+      [-47.882, -15.79],
+      [-47.87, -15.79],
+    ]);
+    expect(stretches).toHaveLength(1);
+    const first = stretches[0][0];
+    const last = stretches[0].at(-1)!;
+    expect(first[0]).toBeCloseTo(-47.88, 6);
+    // Stops at the turn instead of following the segment 500 m further east.
+    expect(last[0]).toBeCloseTo(-47.875, 4);
+    expect(last[1]).toBeGreaterThan(-15.7903);
+  });
+
+  it("ignores a parallel road and a road that only crosses the route", () => {
+    expect(
+      routeStretchesAlong(route, [
+        [-47.882, -15.789],
+        [-47.87, -15.789],
+      ]),
+    ).toEqual([]);
+    expect(
+      routeStretchesAlong(route, [
+        [-47.8775, -15.785],
+        [-47.8775, -15.8],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("colours only slow, heavy or closed traffic and keeps free flow blue", () => {
+    const report = {
+      provider: "TomTom",
+      status: "available",
+      fetched_at: new Date(now).toISOString(),
+      samples: [
+        along([
+          [-47.882, -15.79],
+          [-47.87, -15.79],
+        ]),
+        along(
+          [
+            [-47.875, -15.789],
+            [-47.875, -15.8],
+          ],
+          "free",
+        ),
+      ],
+    } as unknown as TrafficReport;
+    const features = routeTrafficFeatures(report, route, now);
+    expect(features).toHaveLength(1);
+    expect(features[0].properties.severity).toBe("heavy");
+    expect(routeTrafficFeatures(report, undefined, now)).toEqual([]);
   });
 });
