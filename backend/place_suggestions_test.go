@@ -31,18 +31,84 @@ func TestSuggestionCategoryAliases(t *testing.T) {
 		}
 		return c.set()
 	}
-	for _, q := range []string{"mer", "merc", "mercado", "mercados", "supermercado", "super mercado", "mercados perto de mim"} {
-		if got := categoryOf(q); got != "7332005" {
-			t.Errorf("%q: got %q", q, got)
+	cases := map[string]string{
+		"mer": "7332005", "merc": "7332005", "mercado": "7332005", "supermercado": "7332005",
+		"super mercado": "7332005", "mercados perto de mim": "7332005", "mercearia": "9361023",
+		"farm": "7326", "farmácia": "7326", "Farmacia": "7326", "drogaria": "7326", "drogarias": "7326",
+		"posto": "7311", "posto de gasolina": "7311", "combustível": "7311",
+		"padaria": "9361018", "panificadora": "9361018", "hospital": "7321", "pronto-socorro": "7321",
+		"restaurante": "7315", "lanchonete": "7315015", "fast food": "7315015", "café": "9376002,9376006",
+		"cafeteria": "9376002,9376006", "banco": "7328", "caixa eletrônico": "7397", "24 horas": "7397",
+		"estacionamento": "7313,7369", "academia": "7320002", "oficina": "7310004", "mecânico": "7310004",
+		"pet shop": "9361064", "bar": "9379004", "bares": "9379004", "shopping": "7373",
+	}
+	for q, want := range cases {
+		if got := categoryOf(q); got != want {
+			t.Errorf("%q: got %q, want %q", q, got, want)
 		}
 	}
-	if categoryOf("mercearia") != "9361023" {
-		t.Fatal("grocer category not recognized")
-	}
-	for _, q := range []string{"mercado mm", "Pão de Açúcar", "Oba", "SQN 110"} {
-		if categoryOf(q) != "" {
-			t.Errorf("specific name/address treated as generic category: %s", q)
+	// Names, addresses and words still being typed stay a text search.
+	for _, q := range []string{"mercado mm", "Pão de Açúcar", "Oba", "SQN 110", "Drogasil", "Farmácia Popular",
+		"far", "res", "pro", "ban", "ba", "Barra", "Residencial", "Projeto", "Hospital Santa Lúcia", "Café do Sol"} {
+		if got := categoryOf(q); got != "" {
+			t.Errorf("specific name/address treated as generic category: %q → %s", q, got)
 		}
+	}
+}
+
+// Every prefix that triggers a category must lead to the category of the word
+// being typed, never to another one listed earlier. Only the markets share a
+// prefix on purpose: "mer" and "merc" mean supermarket before "merce" means grocer.
+func TestSuggestionCategoryPrefixesAreUnambiguous(t *testing.T) {
+	for _, c := range poiCategories {
+		if c.minPrefix < 4 {
+			continue
+		}
+		for _, alias := range c.aliases {
+			for n := min(len(alias), c.minPrefix); n <= len(alias); n++ {
+				got, ok := suggestionCategory(alias[:n])
+				if !ok || got.set() != c.set() {
+					t.Errorf("prefix %q of %q leads to %q, want %q", alias[:n], alias, got.set(), c.set())
+				}
+			}
+		}
+	}
+}
+
+// A category search returns the nearest places of that kind, subcategories
+// included, even when their names do not contain the typed word.
+func TestPharmacySuggestionsUseCategoryAndKeepNearestByDistance(t *testing.T) {
+	poi := func(name string, id int, lon, lat float64) string {
+		return fmt.Sprintf(`{"type":"POI","position":{"lat":%f,"lon":%f},"poi":{"name":%q,"categorySet":[{"id":%d}]},"address":{"freeformAddress":"Asa Norte, Brasília"}}`, lat, lon, name, id)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/search/2/nearbySearch/.json" || q.Get("categorySet") != "7326" || q.Get("radius") != "5000" {
+			t.Errorf("pharmacy must be a nearby category search: %s %v", r.URL.Path, q)
+		}
+		fmt.Fprintf(w, `{"results":[%s,%s,%s,%s,%s]}`,
+			poi("Farmácia Distante", 7326, -47.8860, -15.7700),
+			poi("Drogasil", 7326, -47.8860, -15.7515),
+			poi("Loja de Roupas", 9361004, -47.8860, -15.7490),
+			poi("Carlos Moura Hair", 7326, -47.8860, -15.7488),
+			poi("Mais Leve Estética", 7326, -47.8860, -15.7489))
+	}))
+	defer provider.Close()
+	a := suggestionTestAPI(provider.URL)
+	r := call(t, a.handler(t.TempDir()), "GET", "/api/places/suggest?q=drogaria&lat=-15.7486&lon=-47.8860", "")
+	var places []Place
+	if r.Code != 200 || json.Unmarshal(r.Body.Bytes(), &places) != nil {
+		t.Fatalf("status %d: %s", r.Code, r.Body)
+	}
+	if len(places) != 2 || places[0].Name != "Drogasil" || places[1].Name != "Farmácia Distante" {
+		t.Fatalf("nearest pharmacy first; other kinds and beauty salons tagged as pharmacy dropped: %+v", places)
+	}
+}
+
+func TestCategoryAcceptsSubcategories(t *testing.T) {
+	restaurant, _ := suggestionCategory("restaurante")
+	if !restaurant.matches(7315) || !restaurant.matches(7315015) || restaurant.matches(7326) || restaurant.matches(73150) {
+		t.Fatal("restaurant must accept its subcategories and nothing else")
 	}
 }
 
