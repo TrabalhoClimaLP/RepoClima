@@ -347,14 +347,17 @@ export function demoRequest(path: string, init: RequestInit): RequestInit {
   };
 }
 
-// The Eixão stretch of a route, from the names of its steps; null when the
-// route does not use it (the server found a detour).
+// The Eixão stretch of a route, from the names of its steps; none when the
+// route does not use it (the server found a detour). As on the server, a few
+// metres where the origin snaps onto the Eixão do not count.
+const EIXAO_MIN_METRES = 200;
 function eixaoTraffic(journey: Journey): TrafficReport | undefined {
   const route = journey.route.geometry.coordinates;
   const steps = journey.route.steps.filter((s) =>
     s.road.toLowerCase().includes("eixo rodoviário"),
   );
-  if (!steps.length) return journey.traffic;
+  const metres = steps.reduce((sum, s) => sum + s.distance_m, 0);
+  if (metres <= EIXAO_MIN_METRES) return journey.traffic;
   const total = cumulative(route).at(-1) || 1;
   const from = Math.min(...steps.map((s) => s.along_m)) / total;
   const to = Math.max(...steps.map((s) => s.along_m + s.distance_m)) / total;

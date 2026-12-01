@@ -196,5 +196,19 @@ describe("demonstration mode", () => {
     expect((applyDemo("/api/route-weather", detour) as Journey).traffic).toBe(
       undefined,
     );
+    // Starting right by the Eixão: a few metres on it are not the closure.
+    const snapped = {
+      ...onEixao,
+      route: {
+        ...onEixao.route,
+        steps: [
+          step("Eixo Rodoviário Norte", 0, 80),
+          step("W3 Norte", 80, 900),
+        ],
+      },
+    } as unknown as Journey;
+    expect((applyDemo("/api/route-weather", snapped) as Journey).traffic).toBe(
+      undefined,
+    );
   });
 });
