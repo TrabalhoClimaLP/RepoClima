@@ -204,13 +204,6 @@ func (h metHour) raining() bool {
 	return h.mm >= rainThresholdMM && !strings.Contains(h.symbol, "snow")
 }
 
-// Regra de consenso (issue #27), determinística:
-//   - radar mostra chuva no ponto: há chuva, mesmo que os modelos discordem;
-//   - dois modelos: só há chuva se os dois indicarem chuva; divergência não é chuva;
-//   - um modelo: vale o que ele indica, marcado como "single";
-//   - nenhum modelo: dado desconhecido (nil), porque o radar não dá temperatura.
-//
-// Dado da fonte principal com mais de 30 minutos não participa.
 // Regra da chuva: o radar (observação, quadro de até 30 min) decide se chove e
 // com que intensidade, como a imagem do mapa mostra; o Open-Meteo (previsão de
 // 15 em 15 min) dá a temperatura e o céu quando não chove, e decide sozinho
@@ -250,8 +243,8 @@ func consolidate(primary *WeatherData, second *metHour, obs radarObs, now time.T
 	}
 	data.PrecipitationMM = 0
 	data.Condition = condition(data.Code, false)
-	if obs.sky == radarEcho && (data.Condition == "Céu limpo" || data.Condition == "Entre nuvens") {
-		data.Condition = "Nublado"
+	if obs.sky == radarEcho && data.Code < 3 {
+		data.Code, data.Condition = 3, "Nublado" // o ícone acompanha o texto
 	}
 	return data
 }

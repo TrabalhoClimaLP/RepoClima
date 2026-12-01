@@ -213,6 +213,9 @@ func TestRainRuleRadarDecidesWithOpenMeteo(t *testing.T) {
 	if storm.Code < 95 || storm.PrecipitationMM < 5 {
 		t.Errorf("a tempestade do radar deve ter código de trovoada e milímetros: %+v", storm)
 	}
+	if echo := consolidate(om(0, false), nil, obs(radarEcho, 0.01), now); echo.Code != 3 {
+		t.Errorf("eco fraco vira nublado também no código, para o ícone não mostrar sol: %+v", echo)
+	}
 	if dry := consolidate(om(61, true), nil, obs(radarClear, 0), now); dry.PrecipitationMM != 0 {
 		t.Errorf("sem eco no radar não há milímetros de chuva: %+v", dry)
 	}
