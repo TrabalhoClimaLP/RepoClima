@@ -7,6 +7,7 @@ import {
 } from "react";
 import type mapboxgl from "mapbox-gl";
 import type {
+  Coordinate,
   GPSPosition,
   Journey,
   Place,
@@ -20,13 +21,14 @@ import {
   chaseCameraLayout,
   navigationHeading,
 } from "../lib/mapPresentation";
-import { distance, formatDistance, formatTime } from "../lib/navigation";
+import { distance, formatDistance, formatDuration, formatTime } from "../lib/navigation";
 import { RainAtmosphere } from "./RainAtmosphere";
 import { rainState } from "../lib/rain";
 import { freshTrafficSample } from "../lib/traffic";
 import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { statusClass, statusLabel } from "../lib/placeStatus";
 
 export interface MapHandle {
   overview: () => void;
@@ -57,8 +59,35 @@ interface Props {
   onMapReady: () => void;
   onError: (message: string) => void;
   onRadarError: () => void;
+  quickPlaces?: Place[];
+  quickCenter?: Coordinate | null;
+  quickRadiusM?: number;
+  onSelectQuickPlace?: (place: Place) => void;
 }
 const empty = { type: "FeatureCollection" as const, features: [] };
+function radiusCircleGeoJSON(center: Coordinate, radiusM: number, steps = 48) {
+  const latRad = (center.lat * Math.PI) / 180;
+  const degLat = radiusM / 111320;
+  const degLon = radiusM / (111320 * Math.max(0.2, Math.cos(latRad)));
+  const ring: number[][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const angle = (i / steps) * 2 * Math.PI;
+    ring.push([
+      center.lon + degLon * Math.cos(angle),
+      center.lat + degLat * Math.sin(angle),
+    ]);
+  }
+  return {
+    type: "FeatureCollection" as const,
+    features: [
+      {
+        type: "Feature" as const,
+        properties: {},
+        geometry: { type: "Polygon" as const, coordinates: [ring] },
+      },
+    ],
+  };
+}
 const carMarkup = `<div class="vehicle-ground"></div><div class="vehicle-model"><svg viewBox="0 0 64 92" fill="none" aria-hidden="true"><path d="M10 32 17 10Q19 5 25 5h14q6 0 8 5l7 22 3 41q0 8-7 10H14Q7 81 7 73Z" fill="#0c1a25" stroke="#a2dfff" stroke-width="2"/><path d="m15 33 6-20h22l6 20 3 34H12Z" fill="#46b9f3"/><path d="m20 24 4-10h16l4 10-4 5H24Z" fill="#163a50"/><path d="m20 30 4 4h16l4-4 3 25H17Z" fill="#8bd8ff"/><path d="m17 58 7-7h16l7 7 1 9H16Z" fill="#173d55"/><path d="M12 69h40v9H12Z" fill="#228bbf"/><path d="M13 72h10m18 0h10" stroke="#ff7877" stroke-width="4" stroke-linecap="round"/><path d="M26 76h12" stroke="#daedfa" stroke-width="3"/><path d="M8 36H4m52 0h4" stroke="#a2dfff" stroke-width="4" stroke-linecap="round"/><path d="M14 81h36" stroke="#152c3c" stroke-width="4" stroke-linecap="round"/></svg></div>`;
 const pinMarkup = `<svg viewBox="0 0 28 40" aria-hidden="true"><path d="M14 1C7 1 1.5 6.4 1.5 13.3 1.5 22.6 14 39 14 39s12.5-16.4 12.5-25.7C26.5 6.4 21 1 14 1Z" fill="#ea4335" stroke="#a52714" stroke-width="1.5"/><circle cx="14" cy="13.5" r="4.8" fill="#7b1c10"/></svg>`;
 const rainMarkup = `<svg viewBox="0 0 40 38" fill="none" aria-hidden="true"><path d="M9 25a8 8 0 0 1 0-16 11 11 0 0 1 20-1 8.5 8.5 0 0 1 1 17" fill="#294d65" stroke="#c4e9ff" stroke-width="1.8" stroke-linecap="round"/><g class="cloud-rain-drops" stroke="#74d0ff" stroke-width="2" stroke-linecap="round"><path d="m13 24-2 6m10-6-2 6m10-6-2 6"/></g></svg>`;
@@ -73,6 +102,8 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
     const weatherPopup = useRef<mapboxgl.Popup | null>(null);
     const weatherMarkers = useRef<mapboxgl.Marker[]>([]);
     const placeMarkers = useRef<mapboxgl.Marker[]>([]);
+    const quickMarkers = useRef<mapboxgl.Marker[]>([]);
+    const quickPopups = useRef<mapboxgl.Popup[]>([]);
     const heading = useRef(0);
     const engine = useRef<typeof mapboxgl | null>(null);
     const latest = useRef(props);
@@ -399,6 +430,27 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
               source: "destination",
               paint: { "circle-radius": 3, "circle-color": "#192732" },
             });
+            m.addSource("search-radius", { type: "geojson", data: empty });
+              m.addLayer({
+                id: "search-radius-fill",
+                type: "fill",
+                source: "search-radius",
+                paint: {
+                  "fill-color": "#56c9ff",
+                  "fill-opacity": 0.1,
+                },
+              });
+              m.addLayer({
+                id: "search-radius-outline",
+                type: "line",
+                source: "search-radius",
+                paint: {
+                  "line-color": "#56c9ff",
+                  "line-width": 2,
+                  "line-dasharray": [3, 2],
+                  "line-opacity": 0.75,
+                },
+              });
             setReady(true);
             latest.current.onMapReady();
             publishView();
@@ -420,6 +472,10 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
         weatherPopup.current?.remove();
         weatherMarkers.current.forEach((marker) => marker.remove());
         weatherMarkers.current = [];
+        quickPopups.current.forEach((popup) => popup.remove());
+        quickPopups.current = [];
+        quickMarkers.current.forEach((mItem) => mItem.remove());
+        quickMarkers.current = [];
         map.current?.remove();
         map.current = null;
       };
@@ -769,6 +825,119 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       props.radarVisible,
       props.radarOpacity,
     ]);
+
+    useEffect(() => {
+  const m = map.current;
+  if (!ready || !m) return;
+  const source = m.getSource("search-radius") as
+    | mapboxgl.GeoJSONSource
+    | undefined;
+  if (!source) return;
+  if (!props.quickCenter || !props.quickRadiusM) {
+    source.setData(empty);
+    return;
+  }
+  source.setData(radiusCircleGeoJSON(props.quickCenter, props.quickRadiusM));
+}, [ready, props.quickCenter, props.quickRadiusM]);
+
+useEffect(() => {
+  const m = map.current,
+    library = engine.current;
+  if (!ready || !m || !library) return;
+
+  quickPopups.current.forEach((popup) => popup.remove());
+  quickPopups.current = [];
+  quickMarkers.current.forEach((mItem) => mItem.remove());
+  quickMarkers.current = [];
+
+  const places = props.quickPlaces ?? [];
+  if (!places.length) return;
+
+  let minLon = Infinity,
+    minLat = Infinity,
+    maxLon = -Infinity,
+    maxLat = -Infinity;
+
+  for (const place of places) {
+    const { lat, lon } = place.position;
+    minLon = Math.min(minLon, lon);
+    minLat = Math.min(minLat, lat);
+    maxLon = Math.max(maxLon, lon);
+    maxLat = Math.max(maxLat, lat);
+
+    const status = statusClass(place.status);
+    const pin = document.createElement("button");
+    pin.type = "button";
+    pin.className = `quick-place-pin is-${status}`;
+    pin.setAttribute("aria-label", place.name);
+
+    const content = document.createElement("div");
+    content.className = "quick-popup-card";
+
+    const title = document.createElement("strong");
+    title.textContent = place.name;
+    content.append(title);
+
+    const meta = document.createElement("small");
+    const durationText =
+      place.duration_s != null ? `${formatDuration(place.duration_s)} · ` : "";
+    const statusText = statusLabel(place.status);
+    meta.textContent = `${durationText}${statusText}`;
+    meta.className = `status-badge ${status}`;
+    content.append(meta);
+
+    const goBtn = document.createElement("button");
+    goBtn.type = "button";
+    goBtn.className = "quick-popup-go";
+    goBtn.textContent = "Ir agora";
+    goBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      props.onSelectQuickPlace?.(place);
+    });
+    content.append(goBtn);
+
+    const popup = new library.Popup({
+      offset: 18,
+      closeButton: true,
+      closeOnClick: false,
+      className: "quick-place-popup",
+    })
+      .setLngLat([lon, lat])
+      .setDOMContent(content)
+      .addTo(m);
+
+    const markerItem = new library.Marker({ element: pin, anchor: "center" })
+      .setLngLat([lon, lat])
+      .setPopup(popup)
+      .addTo(m);
+
+    quickMarkers.current.push(markerItem);
+    quickPopups.current.push(popup);
+  }
+
+  if (props.quickCenter) {
+    minLon = Math.min(minLon, props.quickCenter.lon);
+    minLat = Math.min(minLat, props.quickCenter.lat);
+    maxLon = Math.max(maxLon, props.quickCenter.lon);
+    maxLat = Math.max(maxLat, props.quickCenter.lat);
+  }
+
+  if (Number.isFinite(minLon)) {
+    follow.current = false;
+    setFollowing(false);
+    m.fitBounds(
+      [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ],
+      {
+        padding: { top: 210, bottom: 160, left: 60, right: 60 },
+        maxZoom: 15,
+        duration: reducedMotion ? 0 : 750,
+      },
+    );
+  }
+}, [ready, props.quickPlaces, reducedMotion]);
 
     return (
       <>

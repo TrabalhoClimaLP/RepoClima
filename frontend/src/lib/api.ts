@@ -206,3 +206,26 @@ export const updateAppointmentOrigin = (
     },
   );
 
+export async function fetchNearbyPlaces(
+  query: string,
+  center: Coordinate,
+  radiusM: number,
+  signal?: AbortSignal,
+): Promise<Place[]> {
+  const params = new URLSearchParams({
+    q: query,
+    lat: String(center.lat),
+    lon: String(center.lon),
+    radius: String(radiusM),
+  });
+  const response = await fetch(`/api/places/nearby?${params.toString()}`, {
+    signal,
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(
+      data?.error?.message ?? "Não foi possível buscar lugares próximos.",
+    );
+  }
+  return data as Place[];
+}

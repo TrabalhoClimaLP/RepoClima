@@ -3250,3 +3250,213 @@ button:active:not(:disabled) {
   transform: scale(1.12);
   transform-origin: bottom center;
 }
+
+.quick-search-panel {
+  position: absolute;
+  top: calc(var(--safe-top, 12px) + 64px);
+  left: 12px;
+  right: 64px;
+  z-index: 25;
+  background: rgba(18, 25, 31, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.quick-search-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.quick-search-header h3 {
+  margin: 0;
+  font-size: 0.98rem;
+}
+
+.quick-radius-row,
+.quick-categories-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.quick-search-panel .chip {
+  background: rgba(255, 255, 255, 0.08);
+  color: #d8e4ec;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.quick-search-panel .chip.active {
+  background: #38bdf8;
+  color: #0c1722;
+  border-color: #38bdf8;
+  font-weight: 600;
+}
+
+.quick-search-form {
+  display: flex;
+  gap: 6px;
+}
+
+.quick-search-form input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 7px 10px;
+  color: #fff;
+  font-size: 0.85rem;
+}
+
+.quick-search-form button {
+  background: #38bdf8;
+  color: #0c1722;
+  border: 0;
+  border-radius: 10px;
+  padding: 0 12px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.quick-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: #b8c7d1;
+}
+
+.quick-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: #a3d2e5;
+}
+
+.quick-summary .text-button {
+  margin-left: auto;
+}
+
+.quick-place-pin {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2.5px solid #12191f;
+  background: #58be82;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+
+.quick-place-pin.is-soon {
+  background: #e6b455;
+}
+
+.quick-place-pin.is-closed,
+.quick-place-pin.is-unknown {
+  background: #8898a1;
+}
+
+.quick-place-popup .mapboxgl-popup-content,
+.quick-place-popup .maplibregl-popup-content {
+  background: #162028;
+  color: #f1f6f9;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 8px 10px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+.quick-place-popup .mapboxgl-popup-tip,
+.quick-place-popup .maplibregl-popup-tip {
+  border-top-color: #162028;
+}
+
+.quick-popup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 130px;
+}
+
+.quick-popup-card strong {
+  font-size: 0.84rem;
+  line-height: 1.2;
+}
+
+.quick-popup-go {
+  margin-top: 2px;
+  background: #38bdf8;
+  color: #0c1722;
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.quick-search-trigger-wrap {
+  position: absolute;
+  top: calc(var(--safe-top, 12px) + 56px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  pointer-events: none;
+}
+
+.quick-search-trigger {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(18, 25, 31, 0.92);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #e6f4fb;
+  font-size: 0.83rem;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.quick-search-trigger.active {
+  background: #38bdf8;
+  color: #0c1722;
+  border-color: #38bdf8;
+}
+
+.quick-search-panel {
+  position: absolute;
+  top: calc(var(--safe-top, 12px) + 98px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(380px, calc(100vw - 32px));
+  z-index: 25;
+  background: rgba(18, 25, 31, 0.94);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}

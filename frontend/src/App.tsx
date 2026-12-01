@@ -79,6 +79,7 @@ import {
   AppointmentAlertOverlay,
   type SnoozeMinutes,
 } from "./components/AppointmentAlertOverlay";
+import { QuickSearchPanel } from "./components/QuickSearchPanel";
 
 function toGPS(value: GeolocationPosition): GPSPosition {
   return {
@@ -148,6 +149,18 @@ export default function App() {
   const [mapReady, setMapReady] = useState(false);
   const [appointmentsOpen, setAppointmentsOpen] = useState(false);
   const [dismissedNotifIds, setDismissedNotifIds] = useState<string[]>([]);
+  const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [quickRadiusM, setQuickRadiusM] = useState(3000);
+  const [quickResults, setQuickResults] = useState<Place[]>([]);
+  const [onlyReachable, setOnlyReachable] = useState(true);
+  const [quickLocating, setQuickLocating] = useState(false);
+
+  const visibleQuickPlaces = onlyReachable
+    ? quickResults.filter(
+        (p) => p.status === "VIÁVEL" || p.status === "ABERTO_24H",
+      )
+    : quickResults;
+
   const appointmentsState = useAppointments((alert) => {
     // Caso o usuário já tenha dispensado este alerta antes, permite reexibir se voltar a disparar
     setDismissedNotifIds((prev) => prev.filter((id) => id !== alert.id));
@@ -255,6 +268,33 @@ export default function App() {
       active = false;
     };
   }, [searchOpen]);
+
+  useEffect(() => {
+    if (!quickSearchOpen) {
+      setQuickLocating(false);
+      return;
+    }
+    let active = true;
+    setQuickLocating(true);
+    void getPosition({
+      enableHighAccuracy: true,
+      maximumAge: 15_000,
+      timeout: 10_000,
+    })
+      .then((value) => {
+        if (active) setPosition(toGPS(value));
+      })
+      .catch(() => {
+        /* Mantém viewCenter como fallback se o usuário negar ou o GPS falhar */
+      })
+      .finally(() => {
+        if (active) setQuickLocating(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [quickSearchOpen]);
+
   const totalM = journey ? (indexRoute(journey.route).at(-1) ?? 0) : 0;
   const ratio = Math.min(1, progressM / (totalM || 1));
   const remainingS = (journey?.route.duration_s ?? 0) * (1 - ratio);
@@ -784,6 +824,14 @@ export default function App() {
           onMapReady={() => setMapReady(true)}
           onError={setError}
           onRadarError={() => setRadarError(true)}
+          quickPlaces={visibleQuickPlaces}
+            quickCenter={quickSearchOpen && !quickLocating ? (position ?? viewCenter) : null}
+            quickRadiusM={quickRadiusM}
+            onSelectQuickPlace={(place) => {
+              setQuickSearchOpen(false);
+              setQuickResults([]);
+              void chooseDestination(place);
+            }}
         />
         <div className="map-vignette" />
         <header className="topbar" hidden={driving}>
@@ -819,6 +867,22 @@ export default function App() {
             </button>
           </div>
         </header>
+
+        {!driving && !picking && (
+          <div className="quick-search-trigger-wrap">
+            <button
+              type="button"
+              className={`quick-search-trigger ${quickSearchOpen ? "active" : ""}`}
+              onClick={() => setQuickSearchOpen((open) => !open)}
+              aria-label="Busca Rápida"
+              aria-expanded={quickSearchOpen}
+            >
+              <Compass size={17} />
+              <span>{quickLocating ? "Obtendo GPS…" : "Busca Rápida"}</span>
+            </button>
+          </div>
+        )}
+
         {!online && (
           <div className="offline-banner" role="status">
             <WifiOff size={15} /> Sem conexão. Radar e rota podem estar
@@ -952,6 +1016,7 @@ export default function App() {
             hasRoute={!!journey}
           />
         )}
+        
         {!driving && !legendOpen && (
           <div className="location-caption">
             <LocateFixed size={12} />
@@ -1447,6 +1512,23 @@ export default function App() {
             onShowOnMap={(places, query) => {
               setSearchOpen(false);
               setMapResults({ places, query });
+            }}
+          />
+        )}
+
+        {quickSearchOpen && !driving && (
+          <QuickSearchPanel
+            center={position ?? viewCenter}
+            radiusM={quickRadiusM}
+            onRadiusChange={setQuickRadiusM}
+            results={quickResults}
+            onResults={setQuickResults}
+            onlyReachable={onlyReachable}
+            onOnlyReachableChange={setOnlyReachable}
+            locating={quickLocating}
+            onClose={() => {
+              setQuickSearchOpen(false);
+              setQuickResults([]);
             }}
           />
         )}

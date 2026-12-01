@@ -8,6 +8,7 @@ const RADII = [
   { label: "3 km", meters: 3000 },
   { label: "5 km", meters: 5000 },
   { label: "10 km", meters: 10000 },
+  { label: "20 km", meters: 20000 },
 ];
 
 const CATEGORIES = [
@@ -20,6 +21,7 @@ const CATEGORIES = [
 
 export function QuickSearchPanel({
   center,
+  locating = false,
   radiusM,
   onRadiusChange,
   results,
@@ -29,6 +31,7 @@ export function QuickSearchPanel({
   onClose,
 }: {
   center: Coordinate;
+  locating?: boolean;
   radiusM: number;
   onRadiusChange: (meters: number) => void;
   results: Place[];
@@ -42,6 +45,7 @@ export function QuickSearchPanel({
   const [error, setError] = useState("");
 
   const runSearch = async (term: string, radius = radiusM) => {
+    if(locating) return;
     const clean = term.trim();
     if (clean.length < 2) return;
     setBusy(true);
@@ -85,6 +89,7 @@ export function QuickSearchPanel({
           <button
             key={r.meters}
             type="button"
+            disabled={busy || locating}
             className={`chip ${radiusM === r.meters ? "active" : ""}`}
             onClick={() => {
               onRadiusChange(r.meters);
@@ -101,6 +106,7 @@ export function QuickSearchPanel({
           <button
             key={cat.query}
             type="button"
+            disabled={busy || locating}
             className={`chip ${query.toLowerCase() === cat.query ? "active" : ""}`}
             onClick={() => {
               setQuery(cat.query);
@@ -125,10 +131,16 @@ export function QuickSearchPanel({
           placeholder="Ou digite um nome (ex.: Drogasil, Pão de Açúcar)"
           minLength={2}
         />
-        <button type="submit" disabled={busy} aria-label="Pesquisar no raio">
-          {busy ? <span className="spinner" /> : <Search size={18} />}
+        <button type="submit" disabled={busy || locating} aria-label="Pesquisar no raio">
+          {busy || locating ? <span className="spinner" /> : <Search size={18} />}
         </button>
       </form>
+
+      {locating && (
+        <p className="inline-message" role="status">
+          Obtendo sua localização para centralizar o raio…
+        </p>
+      )}
 
       <label className="quick-toggle">
         <input
