@@ -37,6 +37,12 @@ test.beforeEach(async ({ page }) => {
       },
     }),
   );
+  await page.route("**/api/appointments", (r) =>
+    r.fulfill({ json: { appointments: [] } }),
+  );
+  await page.route("**/api/notifications", (r) =>
+    r.fulfill({ json: { notifications: [] } }),
+  );
   await page.route("**/api/weather?**", (r) =>
     r.fulfill({
       json: { ...journey.weather[0].weather, at: new Date().toISOString() },
@@ -194,6 +200,22 @@ test("GPS denial keeps the user out of driving mode and offers retry", async ({
   await page.getByRole("button", { name: "Ativar GPS" }).click();
   await expect(page.getByRole("alert")).toContainText("Permita a localização");
   await expect(page.getByRole("button", { name: "Encerrar" })).toHaveCount(0);
+});
+
+test("appointment inputs keep the iOS minimum font size", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Compromissos e alertas" }).click();
+  const dialog = page.getByRole("dialog");
+  const inputs = dialog.locator("input:not([type=checkbox])");
+  await expect(inputs).toHaveCount(3);
+  for (const input of await inputs.all()) {
+    await expect(input).toHaveCSS("font-size", "16px");
+  }
+  await dialog.getByPlaceholder("Buscar endereço ou local...").fill("Parque");
+  await dialog.getByRole("button", { name: /Parque da Cidade/ }).click();
+  await expect(
+    dialog.getByText("Destino selecionado: Parque da Cidade"),
+  ).toBeVisible();
 });
 
 test("radar controls select a timestamp, opacity and visibility", async ({
