@@ -577,7 +577,7 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           content.append(condition);
           const time = document.createElement("small");
           time.textContent = weather
-            ? `Dados ${formatTime(weather.at)} · ${(weather.rain_sources ?? [weather.source]).join(" + ")}${weather.rain_consensus === "observed" ? " · chuva vista no radar" : weather.rain_consensus === "disagree" ? " · fontes divergem sobre chuva" : ""}`
+            ? `Dados ${formatTime(weather.at)} · ${(weather.rain_sources ?? [weather.source]).join(" + ")}${weather.rain_consensus === "disagree" ? " · previsão diverge do radar; vale o radar" : ""}`
             : "Aguardando próxima atualização";
           content.append(time);
           weatherPopup.current = new library.Popup({

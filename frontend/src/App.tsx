@@ -1295,7 +1295,7 @@ export default function App() {
                   {aheadHazard === "low_visibility"
                     ? "Visibilidade reduzida à frente"
                     : aheadHazard === "storm"
-                      ? "Trovoadas no caminho"
+                      ? "Tempestade no caminho"
                       : aheadHazard === "rain"
                         ? "Chuva no caminho"
                         : weatherUnknown
@@ -1718,9 +1718,10 @@ export default function App() {
                 <strong>Clima e radar são dados diferentes</strong>O radar
                 RainViewer mostra chuva observada. Temperatura, precipitação e
                 visibilidade nos pontos do trajeto são condições atuais do
-                modelo Open-Meteo, sem previsão na chegada. A chuva é indicada
-                quando o radar a mostra no ponto ou quando Open-Meteo e MET
-                Norway concordam.
+                modelo Open-Meteo, sem previsão na chegada. A chuva e a sua
+                intensidade vêm do radar no ponto, a mesma imagem do mapa; sem
+                radar, vale o Open-Meteo. O MET Norway só entra quando o
+                Open-Meteo não responde.
               </p>
             </div>
             <div className="about-row">
