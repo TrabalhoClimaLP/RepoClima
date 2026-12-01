@@ -71,8 +71,14 @@ import { AppMenu } from "./components/AppMenu";
 import { useRouteWeather } from "./lib/useRouteWeather";
 import { hazard, radarFrameIsLive, rainState } from "./lib/rain";
 import { useTraffic } from "./lib/useTraffic";
-import { trafficAhead, trafficSummary } from "./lib/traffic";
+import {
+  routeTrafficDelay,
+  trafficAhead,
+  trafficSummary,
+} from "./lib/traffic";
 import { TrafficPanel } from "./components/TrafficPanel";
+import { DemoPanel } from "./components/DemoPanel";
+import { demoActive, demoEnabled, useDemoOptions } from "./lib/demo";
 import { MapLegend } from "./components/MapLegend";
 import { useAppointments } from "./lib/useAppointments";
 import { AppointmentsModal } from "./components/AppointmentsModal";
@@ -115,6 +121,9 @@ export default function App() {
   const [saved, setSaved] = useState(initialState.saved);
   const [recent, setRecent] = useState(initialState.recent);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
+  useDemoOptions(); // re-renders the badge when a simulation changes
+  const simulated = demoActive();
   const [radarOpen, setRadarOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
   const [radar, setRadar] = useState<Radar | null>(null);
@@ -258,7 +267,19 @@ export default function App() {
   }, [searchOpen]);
   const totalM = journey ? (indexRoute(journey.route).at(-1) ?? 0) : 0;
   const ratio = Math.min(1, progressM / (totalM || 1));
-  const remainingS = (journey?.route.duration_s ?? 0) * (1 - ratio);
+  // OSRM gives a free-flow duration; TomTom's measured slowdowns are added.
+  const routeDelay = routeTrafficDelay(
+    traffic.report,
+    journey?.route.geometry.coordinates,
+  );
+  const tripS = (journey?.route.duration_s ?? 0) + routeDelay.delayS;
+  const remainingS =
+    (journey?.route.duration_s ?? 0) * (1 - ratio) +
+    routeTrafficDelay(
+      traffic.report,
+      journey?.route.geometry.coordinates,
+      progressM,
+    ).delayS;
   const remainingM = (journey?.route.distance_m ?? 0) * (1 - ratio);
   const congestion = trafficAhead(traffic.report, progressM);
   const roadAccess = accessToRoad(journey, position);
@@ -1124,12 +1145,16 @@ export default function App() {
               </p>
             )}
             <div className="trip-stats">
-              <strong>{formatDuration(journey.route.duration_s)}</strong>
+              <strong>{formatDuration(tripS)}</strong>
               <span>{formatDistance(journey.route.distance_m)}</span>
               <span>
-                Chegada{" "}
-                {formatTime(Date.now() + journey.route.duration_s * 1000)}
+                Chegada {formatTime(Date.now() + tripS * 1000)}
               </span>
+              {routeDelay.delayS >= 60 && (
+                <span className="trip-traffic-delay">
+                  +{formatDuration(routeDelay.delayS)} de trânsito
+                </span>
+              )}
             </div>
             {destination.status === "FECHADO" && (
               <div className="route-closure-note" role="status">
@@ -1270,7 +1295,10 @@ export default function App() {
               <ArrowRight size={20} />
             </button>
             <p className="route-footnote">
-              Sem trânsito ao vivo · Clima atual, não na chegada
+              {routeDelay.measured
+                ? "Inclui o trânsito nos trechos consultados"
+                : "Sem trânsito ao vivo"}{" "}
+              · Clima atual, não na chegada
             </p>
           </section>
         )}
@@ -1451,6 +1479,7 @@ export default function App() {
             onClearHistory={clearHistory}
             onResetFilters={resetFilters}
             onAppointments={() => setAppointmentsOpen(true)}
+            onDemo={demoEnabled() ? () => setDemoOpen(true) : undefined}
             alertCount={appointmentsState.notifications.length}
             recentCount={recent.length}
           />
@@ -1675,6 +1704,16 @@ export default function App() {
               Dados meteorológicos por RainViewer ↗
             </a>
           </Modal>
+        )}
+        {demoOpen && <DemoPanel onClose={() => setDemoOpen(false)} />}
+        {simulated && (
+          <button
+            type="button"
+            className="demo-badge"
+            onClick={() => setDemoOpen(true)}
+          >
+            Demonstração
+          </button>
         )}
         {aboutOpen && (
           <Modal title="Prazer, Paondi?" onClose={() => setAboutOpen(false)}>

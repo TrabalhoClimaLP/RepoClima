@@ -7,6 +7,7 @@ import {
   Radar,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
 import { Modal } from "./Modal";
@@ -22,6 +23,7 @@ export function AppMenu({
   onClearHistory,
   onResetFilters,
   onAppointments,
+  onDemo,
   alertCount,
   recentCount,
 }: {
@@ -35,6 +37,8 @@ export function AppMenu({
   onClearHistory: () => void;
   onResetFilters: () => void;
   onAppointments: () => void;
+  // Shown only when the app was opened with ?demo=1.
+  onDemo?: () => void;
   alertCount: number;
   recentCount: number;
 }) {
@@ -75,6 +79,12 @@ export function AppMenu({
           <Info size={20} />
           Sobre o paondi?
         </button>
+        {onDemo && (
+          <button onClick={() => open(onDemo)}>
+            <SlidersHorizontal size={20} />
+            Modo demonstração
+          </button>
+        )}
       </nav>
       <div className="drawer-data">
         <h3>Dados deste navegador</h3>

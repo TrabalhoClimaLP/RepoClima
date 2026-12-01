@@ -4,8 +4,10 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type mapboxgl from "mapbox-gl";
+import type { FeatureCollection } from "geojson";
 import type {
   GPSPosition,
   Journey,
@@ -29,6 +31,14 @@ import {
   statusClass,
   statusLabel,
 } from "../lib/placeStatus";
+import {
+  demoRadar,
+  demoRadarActive,
+  demoRoute,
+  demoRouteVersion,
+  subscribeDemoRoute,
+  useDemoOptions,
+} from "../lib/demo";
 import type { MapView } from "../lib/storage";
 import "mapbox-gl/dist/mapbox-gl.css";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -81,6 +91,12 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
     const heading = useRef(0);
     const engine = useRef<typeof mapboxgl | null>(null);
     const latest = useRef(props);
+    // Demonstration mode (?demo=1): a simulated radar replaces the real one.
+    const demo = useDemoOptions();
+    const demoRouteKey = useSyncExternalStore(
+      subscribeDemoRoute,
+      demoRouteVersion,
+    );
     latest.current = props;
     const follow = useRef(true);
     const [ready, setReady] = useState(false);
@@ -803,6 +819,95 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
       props.radarOpacity,
     ]);
 
+    useEffect(() => {
+      const m = map.current;
+      if (!ready || !m) return;
+      const active = demoRadarActive();
+      const data: FeatureCollection = {
+        type: "FeatureCollection",
+        features: active
+          ? demoRadar(props.journey?.route.geometry.coordinates ?? demoRoute())
+          : [],
+      };
+      if (m.getSource("demo-radar"))
+        (m.getSource("demo-radar") as mapboxgl.GeoJSONSource).setData(data);
+      else {
+        m.addSource("demo-radar", { type: "geojson", data });
+        // A heatmap with a weather-radar palette: blue for rain, yellow and red
+        // where the scenario puts a storm.
+        m.addLayer(
+          {
+            id: "demo-radar-layer",
+            type: "heatmap",
+            source: "demo-radar",
+            paint: {
+              "heatmap-weight": ["get", "weight"],
+              "heatmap-intensity": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                9,
+                0.25,
+                15,
+                0.7,
+              ],
+              "heatmap-radius": [
+                "interpolate",
+                ["linear"],
+                ["zoom"],
+                9,
+                12,
+                12,
+                28,
+                15,
+                60,
+                17,
+                100,
+              ],
+              "heatmap-color": [
+                "interpolate",
+                ["linear"],
+                ["heatmap-density"],
+                0,
+                "rgba(0,0,0,0)",
+                0.1,
+                "rgba(110,180,255,0.3)",
+                0.3,
+                "rgba(60,130,240,0.55)",
+                0.5,
+                "rgba(70,200,120,0.65)",
+                0.7,
+                "rgba(250,220,70,0.75)",
+                0.85,
+                "rgba(245,120,40,0.8)",
+                1,
+                "rgba(230,40,60,0.85)",
+              ],
+              "heatmap-opacity": 0.8,
+            },
+          },
+          "route-casing",
+        );
+      }
+      m.setLayoutProperty(
+        "demo-radar-layer",
+        "visibility",
+        active && props.radarVisible ? "visible" : "none",
+      );
+      // The real radar would contradict the simulated weather.
+      if (active && m.getLayer("rainviewer-layer"))
+        m.setLayoutProperty("rainviewer-layer", "visibility", "none");
+    }, [
+      ready,
+      demo,
+      demoRouteKey,
+      props.journey,
+      props.radarVisible,
+      props.radarFrame,
+      props.radarHost,
+      props.radarOpacity,
+    ]);
+
     return (
       <>
         <div
@@ -821,7 +926,10 @@ export const NavigationMap = forwardRef<MapHandle, Props>(
           frame={props.radarFrame}
           live={props.radarLive}
           enabled={
-            props.radarVisible && props.radarOpacity > 0 && !reducedMotion
+            props.radarVisible &&
+            props.radarOpacity > 0 &&
+            !reducedMotion &&
+            !demoRadarActive()
           }
         />
         {!ready && !fatal && (

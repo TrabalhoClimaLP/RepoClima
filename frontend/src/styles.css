@@ -3412,3 +3412,55 @@ button:active:not(:disabled) {
 .map-results-clear:focus-visible {
   background: #284252;
 }
+/* Modo demonstração (?demo=1): painel de simulação e etiqueta no mapa. */
+.demo-intro {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #9ab1c0;
+  margin-bottom: 12px;
+}
+.demo-group {
+  border: 0;
+  padding: 0;
+  margin: 0 0 14px;
+}
+.demo-group legend {
+  font-size: 12px;
+  font-weight: 650;
+  color: #e4f0f6;
+  margin-bottom: 7px;
+}
+.demo-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+.demo-choices .legend-chip {
+  font-size: 12px;
+  padding: 6px 11px;
+}
+.demo-badge {
+  position: absolute;
+  top: calc(18px + env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #4a3a14;
+  border: 1px solid #f2c96b88;
+  color: #f2c96b;
+  font-size: 11px;
+  font-weight: 700;
+}
+/* No modo dirigindo, a etiqueta sai do caminho do cartão de manobra. */
+.is-driving .demo-badge {
+  top: 42%;
+  left: 14px;
+  transform: none;
+}
+/* Atraso estimado pelo trânsito do TomTom, somado à chegada. */
+.trip-traffic-delay {
+  color: #e6b455;
+}

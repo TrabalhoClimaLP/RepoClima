@@ -985,3 +985,64 @@ test("updates place status when arrival time crosses opening or closing hours", 
     page.getByRole("heading", { name: "Farmácia Central" }),
   ).toBeVisible();
 });
+
+test("demonstration mode is hidden by default and simulates closed places and rain", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  const menu = page.getByRole("dialog");
+  await expect(
+    menu.getByRole("button", { name: "Trânsito ao vivo" }),
+  ).toBeVisible();
+  await expect(
+    menu.getByRole("button", { name: "Modo demonstração" }),
+  ).toHaveCount(0);
+
+  await page.goto("/?demo=1");
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  await page.getByRole("button", { name: "Modo demonstração" }).click();
+  const panel = page.getByRole("dialog", { name: "Modo demonstração" });
+  await panel.getByRole("button", { name: "Fechados na chegada" }).click();
+  await panel.getByRole("button", { name: "Chuva em toda a rota" }).click();
+  await expect(
+    panel.getByRole("button", { name: "Fechados na chegada" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Demonstração" }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque");
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await expect(page.getByRole("option")).toContainText("Fechado");
+});
+
+test("demonstration presets simulate a storm on the route and drive through it", async ({
+  page,
+}) => {
+  await page.goto("/?demo=1");
+  await page.getByRole("button", { name: "Abrir menu" }).click();
+  await page.getByRole("button", { name: "Modo demonstração" }).click();
+  const panel = page.getByRole("dialog", { name: "Modo demonstração" });
+  await panel.getByRole("button", { name: "Tempestade no caminho" }).click();
+  await expect(
+    panel.getByRole("button", { name: "Tempestade no meio da rota" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await panel.getByRole("button", { name: "Simular trajeto" }).click();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("Parque da Cidade");
+  await page.getByRole("button", { name: "Buscar destino" }).click();
+  await page.getByRole("option").first().click();
+  await expect(page.getByText("Chuva em trechos do caminho")).toBeVisible({
+    timeout: 20_000,
+  });
+  await page.getByRole("button", { name: "Iniciar trajeto" }).click();
+  await expect(page.getByText("Trovoadas no caminho")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Demonstração" }),
+  ).toBeVisible();
+});

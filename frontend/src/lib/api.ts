@@ -11,11 +11,13 @@ import type {
   TrafficStatus,
   TrafficInput,
 } from "../types";
+import { applyDemo, demoRequest } from "./demo";
 
 export async function request<T>(
   path: string,
   init: RequestInit = {},
 ): Promise<T> {
+  init = demoRequest(path, init);
   const timeout = AbortSignal.timeout(38_000);
   const signal = init.signal
     ? AbortSignal.any([init.signal, timeout])
@@ -36,7 +38,7 @@ export async function request<T>(
     throw new Error(
       body.error?.message ?? "Não foi possível concluir a consulta.",
     );
-  return body as T;
+  return applyDemo(path, body) as T;
 }
 export const planJourney = (
   origin: Coordinate,
