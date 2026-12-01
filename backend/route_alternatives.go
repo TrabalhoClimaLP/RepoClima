@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -546,12 +548,179 @@ func simulatedClosure(kind string) func(Route) bool {
 }
 
 // usesEixao reports whether OSRM routes the trip along the Eixo Rodoviário
-// (the Eixão), named "Eixo Rodoviário Norte/Sul" in the route's steps.
+// (the Eixão), named "Eixo Rodoviário Norte/Sul" in the route's steps. A few
+// metres where the origin snaps onto it do not count: there is no way around.
 func usesEixao(route Route) bool {
+	metres := 0.0
 	for _, step := range route.Steps {
 		if strings.Contains(strings.ToLower(step.Road), "eixo rodoviário") {
-			return true
+			metres += step.DistanceM
 		}
 	}
-	return false
+	return metres > eixaoMinMetres
+}
+
+const eixaoMinMetres = 200
+
+// The parallel avenues of the Plano Piloto, each carriageway listed north to
+// south (OpenStreetMap). With the Eixão closed, traffic goes along the W3 or
+// the L2. A pass-through point on the carriageway of the other direction made
+// OSRM drive past it and come back, so each direction has its own points.
+type bypass struct{ southbound, northbound []Coordinate }
+
+var eixaoBypasses = []bypass{
+	{ // W3 Norte, W3 Sul
+		southbound: []Coordinate{
+			{-15.7308, -47.8945}, {-15.7405, -47.8986}, {-15.7495, -47.8957}, {-15.7590, -47.8926},
+			{-15.7683, -47.8897}, {-15.7775, -47.8880}, {-15.7868, -47.8881}, {-15.7960, -47.8912},
+			{-15.8055, -47.8983}, {-15.8145, -47.9092}, {-15.8241, -47.9225},
+		},
+		northbound: []Coordinate{
+			{-15.7337, -47.8946}, {-15.7438, -47.8973}, {-15.7533, -47.8942}, {-15.7625, -47.8913},
+			{-15.7718, -47.8886}, {-15.7810, -47.8876}, {-15.7907, -47.8891}, {-15.7998, -47.8931},
+			{-15.8089, -47.9015}, {-15.8179, -47.9137}, {-15.8270, -47.9262},
+		},
+	},
+	{ // L2 Norte, L2 Sul
+		southbound: []Coordinate{
+			{-15.7333, -47.8896}, {-15.7440, -47.8831}, {-15.7532, -47.8802}, {-15.7627, -47.8771},
+			{-15.7720, -47.8750}, {-15.7816, -47.8740}, {-15.7906, -47.8745}, {-15.7996, -47.8775},
+			{-15.8091, -47.8834}, {-15.8182, -47.8921}, {-15.8274, -47.9042}, {-15.8366, -47.9169},
+		},
+		northbound: []Coordinate{
+			{-15.7306, -47.8939}, {-15.7406, -47.8840}, {-15.7501, -47.8810}, {-15.7592, -47.8781},
+			{-15.7683, -47.8754}, {-15.7776, -47.8741}, {-15.7868, -47.8735}, {-15.7971, -47.8760},
+			{-15.8062, -47.8806}, {-15.8154, -47.8888}, {-15.8245, -47.8999}, {-15.8335, -47.9124},
+		},
+	},
+}
+
+// eixaoDetours asks OSRM for routes along the W3 and the L2 when none of the
+// candidates avoids the Eixão. The public OSRM returns at most one or two
+// alternatives, often all on the Eixão, so the closure alone had nothing to
+// choose. Avenue points go in as pass-throughs (waypoints=0;N, no stop there)
+// with the direction of travel (bearings). How many points work best changes
+// from trip to trip (too few and OSRM goes back to the Eixão, too many and it
+// makes U-turns), so a few versions are asked in parallel and, per avenue, the
+// fastest one off the Eixão is kept, each U-turn counting 90 s more.
+func (a *API) eixaoDetours(ctx context.Context, candidates []Route, points []Coordinate) []Route {
+	if len(points) != 2 || len(candidates) == 0 {
+		return nil
+	}
+	for _, c := range candidates {
+		if !usesEixao(c) {
+			return nil
+		}
+	}
+	origin := Coordinate{Lat: candidates[0].Geometry.Coordinates[0][1], Lon: candidates[0].Geometry.Coordinates[0][0]}
+	destination := points[1]
+	versions := [][]float64{{0.3, 0.7}, {0.25, 0.5, 0.75}, nil} // nil: every point in between
+	found := make([][]Route, len(eixaoBypasses))
+	var mu sync.Mutex
+	var work sync.WaitGroup
+	for i, lanes := range eixaoBypasses {
+		avenue := lanes.southbound
+		if destination.Lat > origin.Lat {
+			avenue = lanes.northbound
+		}
+		for _, fractions := range versions {
+			via, bearings := bypassPoints(avenue, origin, destination, fractions)
+			if len(via) == 0 {
+				continue
+			}
+			work.Add(1)
+			go func() {
+				defer work.Done()
+				all := append(append([]Coordinate{origin}, via...), destination)
+				extra := url.Values{
+					"waypoints": {fmt.Sprintf("0;%d", len(all)-1)},
+					"bearings":  {";" + strings.Join(bearings, ";") + ";"},
+				}
+				routes, err := a.routeGeometryWith(ctx, all, false, extra)
+				if err != nil || usesEixao(routes[0]) {
+					return
+				}
+				mu.Lock()
+				found[i] = append(found[i], routes[0])
+				mu.Unlock()
+			}()
+		}
+	}
+	work.Wait()
+	var detours []Route
+	for _, routes := range found {
+		if len(routes) == 0 {
+			continue
+		}
+		best := routes[0]
+		for _, r := range routes[1:] {
+			if detourCost(r) < detourCost(best) {
+				best = r
+			}
+		}
+		best.OriginAccess = candidates[0].OriginAccess
+		detours = append(detours, best)
+	}
+	return detours
+}
+
+func detourCost(route Route) float64 {
+	cost := route.DurationS
+	for _, step := range route.Steps {
+		if step.Modifier == "uturn" {
+			cost += 90
+		}
+	}
+	return cost
+}
+
+// bypassPoints picks avenue points at the given fractions of the trip (by
+// latitude: the Plano Piloto runs north-south) or, with none, every point
+// strictly between origin and destination, in the order of travel, each with
+// the avenue's heading the way the trip goes ("bearing,range" for OSRM).
+func bypassPoints(avenue []Coordinate, origin, destination Coordinate, fractions []float64) ([]Coordinate, []string) {
+	var indices []int
+	if fractions == nil {
+		const margin = 0.004 // about 450 m: no point right at the ends
+		low, high := min(origin.Lat, destination.Lat)+margin, max(origin.Lat, destination.Lat)-margin
+		for i, p := range avenue {
+			if p.Lat > low && p.Lat < high {
+				indices = append(indices, i)
+			}
+		}
+		if destination.Lat > origin.Lat { // the list runs north to south
+			slices.Reverse(indices)
+		}
+	} else {
+		for _, f := range fractions {
+			lat := origin.Lat + (destination.Lat-origin.Lat)*f
+			nearest := 0
+			for i, p := range avenue {
+				if math.Abs(p.Lat-lat) < math.Abs(avenue[nearest].Lat-lat) {
+					nearest = i
+				}
+			}
+			if !slices.Contains(indices, nearest) {
+				indices = append(indices, nearest)
+			}
+		}
+	}
+	via := make([]Coordinate, len(indices))
+	bearings := make([]string, len(indices))
+	for k, i := range indices {
+		from, to := avenue[max(i-1, 0)], avenue[min(i+1, len(avenue)-1)]
+		if destination.Lat > origin.Lat {
+			from, to = to, from
+		}
+		via[k] = avenue[i]
+		bearings[k] = fmt.Sprintf("%.0f,60", heading(from, to))
+	}
+	return via, bearings
+}
+
+func heading(from, to Coordinate) float64 {
+	dLon := radians(to.Lon - from.Lon)
+	y := math.Sin(dLon) * math.Cos(radians(to.Lat))
+	x := math.Cos(radians(from.Lat))*math.Sin(radians(to.Lat)) - math.Sin(radians(from.Lat))*math.Cos(radians(to.Lat))*math.Cos(dLon)
+	return math.Mod(math.Atan2(y, x)*180/math.Pi+360, 360)
 }

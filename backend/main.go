@@ -384,6 +384,9 @@ func (a *API) routeWeather(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if simulated != nil {
+		candidates = append(candidates, a.eixaoDetours(r.Context(), candidates, points)...)
+	}
 
 	route, weather, traffic, selection := a.selectBestRoute(r.Context(), candidates, request.Samples, request.AvoidRain, simulated)
 
@@ -444,6 +447,11 @@ func (a *API) routeCandidates(ctx context.Context, points []Coordinate, alternat
 }
 
 func (a *API) routeGeometry(ctx context.Context, points []Coordinate, alternatives bool) ([]Route, error) {
+	return a.routeGeometryWith(ctx, points, alternatives, nil)
+}
+
+// routeGeometryWith accepts extra OSRM parameters (waypoints, bearings).
+func (a *API) routeGeometryWith(ctx context.Context, points []Coordinate, alternatives bool, extra url.Values) ([]Route, error) {
 	parts := make([]string, len(points))
 	for i, p := range points {
 		parts[i] = fmt.Sprintf("%.6f,%.6f", p.Lon, p.Lat)
@@ -461,6 +469,9 @@ func (a *API) routeGeometry(ctx context.Context, points []Coordinate, alternativ
 	}
 	if alternatives {
 		query.Set("alternatives", "true")
+	}
+	for key, values := range extra {
+		query[key] = values
 	}
 	address := strings.TrimRight(a.osrmURL, "/") + "/route/v1/driving/" + strings.Join(parts, ";") + "?" + query.Encode()
 	var body struct {

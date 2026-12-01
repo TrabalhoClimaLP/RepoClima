@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -611,5 +613,112 @@ func TestSimulatedEixaoClosureUsesTheRealDetour(t *testing.T) {
 	}
 	if plain := plan(`{` + trip + `}`); plain.Route.DurationS != 360 || plain.RouteSelection != nil {
 		t.Fatalf("without the simulation the fastest route stays: %.0fs %+v", plain.Route.DurationS, plain.RouteSelection)
+	}
+}
+
+// The public OSRM often returns only routes on the Eixão: with the closure
+// simulated, the server asks for routes along the W3 and the L2 itself.
+func TestSimulatedEixaoClosureAsksForTheAvenuesWhenEveryAlternativeUsesIt(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+	recentAt := now.Add(-5 * time.Minute).Unix()
+	var mu sync.Mutex
+	var detours []url.Values
+	osrm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/nearest/") {
+			fmt.Fprint(w, `{"code":"Ok","waypoints":[{"location":[-47.8875,-15.7655],"name":"SQN 111"}]}`)
+			return
+		}
+		step := func(name string, modifier string) string {
+			return fmt.Sprintf(`{"name":%q,"distance":3000,"duration":200,"maneuver":{"location":[-47.89,-15.79],"type":"turn","modifier":%q}}`, name, modifier)
+		}
+		route := func(seconds int, steps ...string) string {
+			return fmt.Sprintf(`{"distance":9000,"duration":%d,"geometry":{"type":"LineString","coordinates":[[-47.8875,-15.7655],[-47.89,-15.79],[-47.904,-15.8263]]},"legs":[{"steps":[%s]}]}`, seconds, strings.Join(steps, ","))
+		}
+		if r.URL.Query().Get("waypoints") == "" {
+			fmt.Fprintf(w, `{"code":"Ok","routes":[%s,%s]}`, route(600, step("Eixo Rodoviário Norte", "")), route(660, step("Eixo Rodoviário Sul", "")))
+			return
+		}
+		mu.Lock()
+		detours = append(detours, r.URL.Query())
+		mu.Unlock()
+		// On the W3, the version with two points is the only one without a
+		// U-turn; the L2 never avoids the Eixão.
+		coords := strings.Split(strings.TrimPrefix(r.URL.Path, "/route/v1/driving/"), ";")
+		onW3 := false
+		for _, p := range eixaoBypasses[0].southbound {
+			onW3 = onW3 || coords[1] == fmt.Sprintf("%.6f,%.6f", p.Lon, p.Lat)
+		}
+		switch {
+		case onW3 && len(coords) == 4:
+			fmt.Fprintf(w, `{"code":"Ok","routes":[%s]}`, route(800, step("W3 Norte", "")))
+		case onW3:
+			fmt.Fprintf(w, `{"code":"Ok","routes":[%s]}`, route(760, step("W3 Norte", "uturn")))
+		default:
+			fmt.Fprintf(w, `{"code":"Ok","routes":[%s]}`, route(700, step("Eixo Rodoviário Sul", "")))
+		}
+	}))
+	defer osrm.Close()
+	weather := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lats := strings.Split(r.URL.Query().Get("latitude"), ",")
+		out := make([]string, len(lats))
+		for i := range lats {
+			out[i] = weatherPointJSON(recentAt, 0, 0, 900)
+		}
+		if len(out) == 1 {
+			fmt.Fprint(w, out[0])
+			return
+		}
+		fmt.Fprint(w, "["+strings.Join(out, ",")+"]")
+	}))
+	defer weather.Close()
+	a := newAPI()
+	a.osrmURL, a.weatherURL, a.metURL, a.radarURL = osrm.URL, weather.URL, "off", "off"
+	a.traffic.key = ""
+	a.now = func() time.Time { return now }
+	trip := `"origin":{"lat":-15.7655,"lon":-47.8875},"destination":{"lat":-15.8263,"lon":-47.904}`
+	resp := call(t, a.handler(t.TempDir()), "POST", "/api/route-weather", `{`+trip+`,"simulate_closure":"eixao"}`)
+	var data RouteResponse
+	if resp.Code != 200 || json.Unmarshal(resp.Body.Bytes(), &data) != nil {
+		t.Fatalf("status %d: %s", resp.Code, resp.Body.String())
+	}
+	if usesEixao(data.Route) || data.Route.DurationS != 800 || data.RouteSelection == nil || !data.RouteSelection.AvoidedClosure {
+		t.Fatalf("expected the W3 detour without the U-turn: %.0fs %+v", data.Route.DurationS, data.RouteSelection)
+	}
+	if len(detours) != 6 {
+		t.Fatalf("expected three versions for each avenue, got %d", len(detours))
+	}
+	for _, q := range detours {
+		if !strings.HasPrefix(q.Get("waypoints"), "0;") || q.Get("bearings") == "" {
+			t.Fatalf("avenue points must be pass-throughs with a direction: %v", q)
+		}
+	}
+
+	// Without the simulation, no extra request and the Eixão stays.
+	detours = nil
+	resp = call(t, a.handler(t.TempDir()), "POST", "/api/route-weather", `{`+trip+`}`)
+	if json.Unmarshal(resp.Body.Bytes(), &data) != nil || !usesEixao(data.Route) || len(detours) != 0 {
+		t.Fatalf("the detours are only for the simulated closure: %d requests", len(detours))
+	}
+}
+
+func TestBypassPointsFollowTheDirectionOfTravel(t *testing.T) {
+	north, south := Coordinate{Lat: -15.7655, Lon: -47.8875}, Coordinate{Lat: -15.8263, Lon: -47.904}
+	lanes := eixaoBypasses[0]
+	via, bearings := bypassPoints(lanes.southbound, north, south, nil)
+	if len(via) < 4 || via[0].Lat < via[len(via)-1].Lat {
+		t.Fatalf("going south the points must run north to south: %v", via)
+	}
+	if b, _ := strconv.ParseFloat(strings.Split(bearings[1], ",")[0], 64); b < 90 || b > 270 {
+		t.Fatalf("going south the heading must point south: %v", bearings)
+	}
+	via, bearings = bypassPoints(lanes.northbound, south, north, nil)
+	if via[0].Lat > via[len(via)-1].Lat {
+		t.Fatalf("going north the points must run south to north: %v", via)
+	}
+	if b, _ := strconv.ParseFloat(strings.Split(bearings[1], ",")[0], 64); b > 90 && b < 270 {
+		t.Fatalf("going north the heading must point north: %v", bearings)
+	}
+	if via, _ := bypassPoints(lanes.southbound, north, south, []float64{0.3, 0.7}); len(via) != 2 {
+		t.Fatalf("expected one point per fraction: %v", via)
 	}
 }
