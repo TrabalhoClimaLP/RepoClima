@@ -851,3 +851,49 @@ test("search remains usable around the visible map when location is denied", asy
   await expect(page.getByRole("option")).toContainText("do centro do mapa");
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
+
+test("search results can be shown as pins on the map and a pin chooses the destination", async ({
+  page,
+}) => {
+  const markets = [
+    {
+      name: "Mercado Norte",
+      address: "SQN 111",
+      position: { lat: -15.7486, lon: -47.9 },
+    },
+    {
+      name: "Oba Hortifruti",
+      address: "CLN 110",
+      position: { lat: -15.765, lon: -47.875 },
+    },
+    {
+      name: "Pão de Açúcar",
+      address: "CLN 210",
+      position: { lat: -15.735, lon: -47.86 },
+    },
+  ];
+  const maxes: (string | null)[] = [];
+  await page.route("**/api/places**", (r) => {
+    maxes.push(new URL(r.request().url()).searchParams.get("max"));
+    return r.fulfill({ json: markets });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Para onde vamos?" }).click();
+  await page.getByLabel("Destino", { exact: true }).fill("mercado");
+  await expect(page.getByRole("option")).toHaveCount(3);
+  await page.getByRole("button", { name: "Ver no mapa" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: "3 resultados para “mercado”" }),
+  ).toBeVisible();
+  await expect(page.locator(".place-pin")).toHaveCount(3);
+  // The list asked for the default few; the map asked for many more pins.
+  expect(maxes).toEqual([null, "30"]);
+  await expect(
+    page.getByRole("button", { name: "Ir para Oba Hortifruti" }),
+  ).toContainText("Oba Hortifruti");
+  await page.getByRole("button", { name: "Ir para Oba Hortifruti" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Oba Hortifruti" }),
+  ).toBeVisible();
+  await expect(page.locator(".place-pin")).toHaveCount(0);
+});
