@@ -30,21 +30,56 @@ func newPlaceSuggestions() *placeSuggestions {
 	}
 }
 
-// Official TomTom category IDs: supermarkets/hypermarkets and grocers.
-// Prefixes let "merc" already suggest supermarkets without matching POI names.
-func suggestionCategory(query string) int {
-	q := strings.Join(strings.Fields(strings.ToLower(query)), "")
-	for _, alias := range []string{"mercado", "mercados", "supermercado", "supermercados", "mercadospertodemim"} {
-		if len(q) >= 3 && strings.HasPrefix(alias, q) {
-			return 7332005
+// poiCategory maps generic words ("farmácia", "posto") to official TomTom POI
+// category IDs (search/2/poiCategories). A category search returns the nearest
+// places of that kind; a text search would rank by name and miss nearby places
+// whose names lack the word, such as "Drogasil" for "farmácia".
+type poiCategory struct {
+	ids       []int
+	aliases   []string // lowercase, no accents, no spaces
+	minPrefix int      // letters needed before a prefix triggers the category
+	radiusM   float64
+}
+
+var poiCategories = []poiCategory{
+	{ids: []int{7332005}, aliases: []string{"mercado", "mercados", "supermercado", "supermercados", "mercadospertodemim"}, minPrefix: 3, radiusM: 5000},
+	{ids: []int{9361023}, aliases: []string{"mercearia", "mercearias"}, minPrefix: 3, radiusM: 5000},
+}
+
+var foldAccents = strings.NewReplacer("á", "a", "à", "a", "â", "a", "ã", "a", "é", "e", "ê", "e", "í", "i", "ó", "o", "ô", "o", "õ", "o", "ú", "u", "ü", "u", "ç", "c", "-", "")
+
+// suggestionCategory returns the category a generic query stands for, if any.
+// Prefixes let "farm" already suggest pharmacies; a short alias such as "bar"
+// must be typed whole, so names like "Barra" never become a category.
+func suggestionCategory(query string) (poiCategory, bool) {
+	q := foldAccents.Replace(strings.Join(strings.Fields(strings.ToLower(query)), ""))
+	for _, c := range poiCategories {
+		for _, alias := range c.aliases {
+			if strings.HasPrefix(alias, q) && len(q) >= min(len(alias), c.minPrefix) {
+				return c, true
+			}
 		}
 	}
-	for _, alias := range []string{"mercearia", "mercearias"} {
-		if len(q) >= 3 && strings.HasPrefix(alias, q) {
-			return 9361023
+	return poiCategory{}, false
+}
+
+// matches accepts the category itself and its subcategories: TomTom tags a
+// pizzeria 7315xxx under Restaurant (7315).
+func (c poiCategory) matches(id int) bool {
+	for _, want := range c.ids {
+		if id == want || (want < 10000 && id/1000 == want) {
+			return true
 		}
 	}
-	return 0
+	return false
+}
+
+func (c poiCategory) set() string {
+	ids := make([]string, len(c.ids))
+	for i, id := range c.ids {
+		ids[i] = fmt.Sprint(id)
+	}
+	return strings.Join(ids, ",")
 }
 
 var bareBuildingName = regexp.MustCompile(`(?i)^(bl(?:oco)?\.?\s+[a-z0-9-]{1,4}|quadra\s+[0-9]+)$`)
@@ -78,10 +113,10 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The gate protects cache/rate state and makes waiting cancellable.
-	category := suggestionCategory(q)
+	category, generic := suggestionCategory(q)
 	cacheQuery := strings.ToLower(q) + "|" + mode
-	if category != 0 {
-		cacheQuery = fmt.Sprintf("category:%d", category)
+	if generic {
+		cacheQuery = "category:" + category.set()
 	}
 	key := fmt.Sprintf("%s|%.4f|%.4f", cacheQuery, p.Lat, p.Lon)
 	if cached, ok := s.cache[key]; ok && time.Now().Before(cached.expires) {
@@ -100,8 +135,8 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 	s.next = time.Now().Add(s.interval)
 	radius := 15000.0
-	if category != 0 {
-		radius = 5000
+	if generic {
+		radius = category.radiusM
 	} else if mode == "search" {
 		radius = 0
 	}
@@ -110,9 +145,9 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		query.Set("radius", fmt.Sprint(radius))
 	}
 	path := "/search/2/search/" + url.PathEscape(q) + ".json"
-	if category != 0 {
+	if generic {
 		path = "/search/2/nearbySearch/.json"
-		query.Set("categorySet", fmt.Sprint(category))
+		query.Set("categorySet", category.set())
 	} else {
 		query.Set("typeahead", fmt.Sprint(mode != "search"))
 	}
@@ -154,10 +189,10 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		name := strings.TrimSpace(result.POI.Name)
-		if category != 0 {
+		if generic {
 			allowed := false
 			for _, c := range result.POI.CategorySet {
-				if c.ID == category {
+				if category.matches(c.ID) {
 					allowed = true
 					break
 				}

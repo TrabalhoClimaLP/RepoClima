@@ -24,16 +24,23 @@ func suggestionTestAPI(address string) *API {
 }
 
 func TestSuggestionCategoryAliases(t *testing.T) {
+	categoryOf := func(q string) string {
+		c, ok := suggestionCategory(q)
+		if !ok {
+			return ""
+		}
+		return c.set()
+	}
 	for _, q := range []string{"mer", "merc", "mercado", "mercados", "supermercado", "super mercado", "mercados perto de mim"} {
-		if got := suggestionCategory(q); got != 7332005 {
-			t.Errorf("%q: got %d", q, got)
+		if got := categoryOf(q); got != "7332005" {
+			t.Errorf("%q: got %q", q, got)
 		}
 	}
-	if suggestionCategory("mercearia") != 9361023 {
+	if categoryOf("mercearia") != "9361023" {
 		t.Fatal("grocer category not recognized")
 	}
 	for _, q := range []string{"mercado mm", "Pão de Açúcar", "Oba", "SQN 110"} {
-		if suggestionCategory(q) != 0 {
+		if categoryOf(q) != "" {
 			t.Errorf("specific name/address treated as generic category: %s", q)
 		}
 	}
