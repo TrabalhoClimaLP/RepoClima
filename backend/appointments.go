@@ -26,6 +26,7 @@ type Appointment struct {
 	DestinationLabel   string      `json:"destination_label"`
 	EventTime          time.Time   `json:"event_time"`
 	IsOutdoor          bool        `json:"is_outdoor"`
+	LeadMinutes        int         `json:"lead_minutes"`
 	DepartureNotified  bool        `json:"departure_notified"`
 	WeatherNotified    bool        `json:"weather_notified"`
 	SnoozeUntil        *time.Time  `json:"snooze_until,omitempty"`
@@ -371,6 +372,7 @@ type CreateAppointmentRequest struct {
 	DestinationLabel string      `json:"destination_label"`
 	EventTime        time.Time   `json:"event_time"`
 	IsOutdoor        bool        `json:"is_outdoor"`
+	LeadMinutes      *int        `json:"lead_minutes,omitempty"`
 }
 
 // createAppointment valida os dados recebidos e cadastra um novo compromisso.
@@ -398,6 +400,17 @@ func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	leadMinutes := int(departureBuffer / time.Minute) // padrão 10 min
+	if req.LeadMinutes != nil {
+		switch *req.LeadMinutes {
+		case 0, 5, 10, 15, 30, 60:
+			leadMinutes = *req.LeadMinutes
+		default:
+			fail(w, 400, "invalid_lead_minutes", "A antecedência deve ser 0, 5, 10, 15, 30 ou 60 minutos.")
+			return
+		}
+	}
+
 	created, err := a.appointments.addAppointment(Appointment{
 		Title:            title,
 		Origin:           req.Origin,
@@ -406,6 +419,7 @@ func (a *API) createAppointment(w http.ResponseWriter, r *http.Request) {
 		DestinationLabel: strings.TrimSpace(req.DestinationLabel),
 		EventTime:        req.EventTime.UTC(),
 		IsOutdoor:        req.IsOutdoor,
+		LeadMinutes:      leadMinutes,
 	})
 	if err != nil {
 		fail(w, 500, "storage_unavailable", "Não foi possível salvar o compromisso.")
@@ -621,10 +635,25 @@ func (a *API) evaluateAppointment(ctx context.Context, appt Appointment, now tim
 			}
 
 			travelDuration := time.Duration(route.DurationS) * time.Second
-			leaveBy := appt.EventTime.Add(-(travelDuration + departureBuffer))
+			lead := time.Duration(appt.LeadMinutes) * time.Minute
+			if lead < 0 {
+				lead = 0
+			}
+			leaveBy := appt.EventTime.Add(-(travelDuration + lead))
 			if !now.Before(leaveBy) {
-				mins := max(1, int((travelDuration + departureBuffer).Minutes()))
-				msg := fmt.Sprintf("Saia agora para %s: trajeto estimado de ~%d min (com margem de segurança).", appt.Title, mins)
+				travelMins := max(1, int(travelDuration.Minutes()))
+				var msg string
+				if appt.LeadMinutes > 0 {
+					msg = fmt.Sprintf(
+						"Saia agora para %s: trajeto estimado de ~%d min (+ %d min de antecedência).",
+						appt.Title, travelMins, appt.LeadMinutes,
+					)
+				} else {
+					msg = fmt.Sprintf(
+						"Saia agora para %s: trajeto estimado de ~%d min (sem antecedência extra).",
+						appt.Title, travelMins,
+					)
+				}
 				_, _ = a.appointments.recordNotification(appt.ID, "departure", "Hora de sair", msg)
 			}
 		}()

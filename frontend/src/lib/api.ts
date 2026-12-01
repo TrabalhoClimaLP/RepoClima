@@ -112,6 +112,7 @@ export const createAppointment = (
       destination_label: input.destination_label,
       event_time: input.event_time,
       is_outdoor: input.is_outdoor,
+      lead_minutes: input.lead_minutes,
     }),
     signal,
   });

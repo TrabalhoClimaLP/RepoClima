@@ -9,6 +9,9 @@ export type PlaceStatus =
   | "FECHANDO_EM_BREVE"
   | "FECHADO"
   | "DESCONHECIDO";
+
+export type LeadMinutes = 0 | 5 | 10 | 15 | 30 | 60;
+
 export interface Place {
   id?: string;
   name: string;
@@ -156,6 +159,7 @@ export interface Appointment {
   snooze_until?: string | null;
   weather_snooze_until?: string | null;
   created_at: string;
+  lead_minutes: LeadMinutes;
 }
 
 export interface AppNotification {
@@ -175,4 +179,5 @@ export interface CreateAppointmentInput {
   destination_label?: string;
   event_time: string;
   is_outdoor: boolean;
+  lead_minutes: LeadMinutes;
 }

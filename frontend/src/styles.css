@@ -2549,6 +2549,29 @@ button:active:not(:disabled) {
   font-size: 10px;
   font-weight: 700;
 }
+.appt-badges {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.appt-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  white-space: nowrap;
+}
+.appt-pill.done {
+  background: rgba(88, 190, 130, 0.16);
+  color: #86efac;
+  border-color: rgba(88, 190, 130, 0.3);
+}
 .appt-form {
   display: flex;
   flex-direction: column;
@@ -3062,6 +3085,14 @@ button:active:not(:disabled) {
   border-color: var(--blue);
   color: #0e2636;
 }
+
+.appt-lead-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 /* Tempo de trajeto e situação do lugar nos resultados da busca (#30). */
 .place-meta {
   display: flex;
