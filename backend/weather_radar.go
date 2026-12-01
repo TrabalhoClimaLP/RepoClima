@@ -16,9 +16,8 @@ import (
 	"time"
 )
 
-// Terceira fonte: o radar RainViewer, que é observação e não previsão. Ele só
-// confirma chuva. Pixel transparente pode ser tempo seco ou falta de cobertura,
-// então a ausência de eco nunca nega a chuva indicada pelos modelos.
+// Radar RainViewer: observação, não previsão. Quando há quadro recente, é ele
+// que decide se chove no ponto e com que intensidade (veja consolidate).
 const (
 	radarSource = "RainViewer"
 	radarZoom   = 7 // zoom máximo da API pública
@@ -161,8 +160,8 @@ func radarShowsRain(tile image.Image, px, py int) bool {
 	return radarSkyAt(tile, px, py).sky == radarRain
 }
 
-// Para cada ponto, diz se o quadro mais recente do radar mostra chuva. Só
-// quadros com até 30 minutos contam. Qualquer falha devolve false no ponto.
+// Para cada ponto, o que o quadro mais recente do radar mostra. Só quadros com
+// até 30 minutos contam. Qualquer falha devolve radarUnknown no ponto.
 func (a *API) radarRainBatch(ctx context.Context, points []Coordinate) []radarObs {
 	result := make([]radarObs, len(points))
 	manifest, _ := a.radarManifest(ctx)

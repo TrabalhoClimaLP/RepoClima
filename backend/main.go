@@ -87,7 +87,7 @@ type WeatherData struct {
 	IsDay           bool       `json:"is_day"`
 	At              time.Time  `json:"at"`
 	Source          string     `json:"source"`
-	// Fontes que opinaram sobre a chuva e o resultado: observed, agree, disagree ou single.
+	// Fontes que decidiram a chuva e o resultado: agree, disagree ou single.
 	RainSources   []string `json:"rain_sources"`
 	RainConsensus string   `json:"rain_consensus"`
 }

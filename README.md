@@ -206,8 +206,8 @@ continue autorizado. A PWA não promete rastreamento em segundo plano.
 │   ├── traffic.go               # TomTom, cache e proxy de tiles
 │   ├── traffic_test.go          # Cobertura, cancelamento, cache e credenciais
 │   ├── route_weather.go         # Densidade por distância e Open-Meteo em lote
-│   ├── weather_consensus.go     # Segunda fonte (MET Norway) e regra de consenso
-│   ├── weather_radar.go         # Chuva observada no radar RainViewer
+│   ├── weather_consensus.go     # Regra da chuva (radar + Open-Meteo) e reserva MET Norway
+│   ├── weather_radar.go         # Chuva e intensidade pela cor do radar RainViewer
 │   ├── route_weather_test.go
 │   └── env.go                   # Leitura da configuração local
 └── frontend/
@@ -294,45 +294,44 @@ reinterpretar o código WMO.
 | `code` | Código WMO bruto do provedor. Sozinho, nunca indica chuva: `61` com `0 mm` tem `raining: false`. |
 | `condition` | Texto coerente com `raining`: código de chuva sem precipitação vira "Nublado"; precipitação com código seco vira "Chuva". "Trovoadas" e "Neve" seguem o código. |
 | `at` | Horário do dado no provedor. |
-| `rain_sources` | Fontes que opinaram sobre a chuva: `"Open-Meteo"`, `"MET Norway"` e, quando o radar mostra chuva, `"RainViewer"`. |
-| `rain_consensus` | `observed` (chuva vista no radar), `agree` (os modelos concordam), `disagree` (divergem) ou `single` (só um respondeu). |
+| `rain_sources` | Fontes que decidiram a chuva: a previsão usada (`"Open-Meteo"` ou, na falta dela, `"MET Norway"`) e `"RainViewer"` quando há radar no ponto. |
+| `rain_consensus` | `agree` (radar e previsão concordam), `disagree` (divergem; vale o radar) ou `single` (sem radar; vale a previsão). |
 
 #### Consenso entre as fontes
 
-O backend consulta em paralelo, para cada lote de pontos, dois modelos de
-previsão (Open-Meteo e MET Norway) e o radar RainViewer, que é observação.
-O resultado consolidado fica em cache. A regra é determinística e segue esta
-ordem:
+O backend consulta em paralelo, para cada lote de pontos, a previsão
+Open-Meteo, a previsão MET Norway e o radar RainViewer, que é observação.
+O resultado consolidado fica em cache. A regra é determinística:
 
 | Situação | `raining` | `rain_consensus` |
 | --- | --- | --- |
-| O radar mostra chuva no ponto | `true` | `observed` |
-| Os dois modelos indicam chuva | `true` | `agree` |
-| Os dois modelos indicam tempo seco | `false` | `agree` |
-| Só um modelo indica chuva | `false` | `disagree` |
-| Só um modelo respondeu | o que ele indica | `single` |
-| Nenhum modelo respondeu | `weather: null` | — |
+| Radar mostra chuva e a previsão também | `true` | `agree` |
+| Radar mostra chuva e a previsão não | `true` | `disagree` |
+| Radar sem chuva e a previsão também | `false` | `agree` |
+| Radar sem chuva e a previsão com chuva | `false` (vira "Nublado") | `disagree` |
+| Sem radar no ponto | o que a previsão indica | `single` |
+| Nenhuma previsão respondeu | `weather: null` | — |
 
-- **Radar:** conta como chuva a cor do pixel no ponto, na mesma imagem
-  suavizada que o mapa mostra, a partir do bege claro da escala (cerca de
-  10 dBZ, garoa), no quadro mais recente e com até 30 minutos. O
-  radar só confirma chuva: sem eco, vale o consenso dos modelos, porque pixel
-  vazio pode ser tempo seco ou falta de cobertura. Sem nenhum modelo o radar
-  não gera dado, pois não informa temperatura nem condição.
-- Cada modelo vota com a própria medida: a Open-Meteo, com a precipitação dos
-  últimos 15 minutos; o MET Norway, com a prevista para a hora em curso. O
-  limiar é 0,1 mm nos dois.
-- `precipitation_mm`, `code`, temperatura e visibilidade vêm da Open-Meteo
-  quando ela responde. `precipitation_mm` é sempre o valor do modelo: pode ser
-  `0` com `raining: true` em `observed`, e maior que zero com `raining: false`
-  em `disagree`.
-- Se só o MET Norway responder, `source` é `"MET Norway"`, `interval_s` é
-  `3600`, `code` é um código WMO aproximado a partir do símbolo do MET e
-  `visibility_m` é `null`.
-- Dado da Open-Meteo com mais de 30 minutos não participa do consenso.
+- **Radar decide a chuva:** lê a cor do pixel no ponto, na mesma imagem
+  suavizada que o mapa mostra (`…/256/7/{x}/{y}/2/1_1.png`), no quadro mais
+  recente e com até 30 minutos. A partir do bege claro da escala Universal Blue
+  (cerca de 10 dBZ) é chuva; os cinzas abaixo disso são eco fraco e deixam o
+  céu "Nublado".
+- **Intensidade pelo radar:** garoa (código 51), chuva (63), chuva forte (65)
+  e tempestade (95), conforme a cor. Trovoada prevista pelo modelo (código 95
+  ou mais) é mantida, porque o radar não vê raios. `precipitation_mm` fica com
+  o maior valor entre o modelo e a estimativa do radar para o intervalo.
+- **Open-Meteo dá o resto:** temperatura, céu, visibilidade e, quando não há
+  radar no ponto, também a chuva (precipitação dos últimos 15 minutos, limiar
+  de 0,1 mm). Radar seco com previsão de chuva vira "Nublado" com `0 mm`.
+- **MET Norway é só reserva:** atualiza de hora em hora, então não vota. Só é
+  usado quando a Open-Meteo falha ou tem dado com mais de 30 minutos; aí
+  `source` é `"MET Norway"`, `interval_s` é `3600`, `code` é aproximado a
+  partir do símbolo do MET e `visibility_m` é `null`.
+- Sem nenhuma previsão o radar não gera dado, pois não informa temperatura.
 - A previsão do MET Norway fica em cache por 3 horas por célula de 0,01°
   (cerca de 1 km), como exigem os [termos de uso](https://api.met.no/doc/TermsOfService).
-  `MET_URL=off` desliga o segundo modelo e `RADAR_URL=off` desliga o radar.
+  `MET_URL=off` desliga a reserva e `RADAR_URL=off` desliga o radar.
 
 Dados ausentes:
 
