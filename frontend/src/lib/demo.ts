@@ -129,16 +129,17 @@ function demoWeather(real: WeatherData, fraction: number): WeatherData | null {
   const base = {
     ...real,
     at: new Date().toISOString(),
-    rain_sources: ["Open-Meteo", "MET Norway"],
+    // As on the server: the forecast and the radar decide the rain together.
+    rain_sources: ["Open-Meteo", "RainViewer"],
   };
   if (options.weather === "unknown") return null;
   if (options.weather === "disagree")
-    // Open-Meteo sees light rain, MET Norway does not: no rain is claimed.
+    // Open-Meteo forecasts rain but the radar shows none: the radar wins.
     return {
       ...base,
-      code: 61,
+      code: 3,
       condition: "Nublado",
-      precipitation_mm: 0.3,
+      precipitation_mm: 0,
       raining: false,
       rain_consensus: "disagree",
     };
@@ -146,8 +147,9 @@ function demoWeather(real: WeatherData, fraction: number): WeatherData | null {
   if (sky === "storm")
     return {
       ...base,
+      // Red on the radar: the server calls it a storm (code 95).
       code: 95,
-      condition: "Trovoadas",
+      condition: "Tempestade",
       precipitation_mm: 9,
       raining: true,
       visibility_m: 1500,

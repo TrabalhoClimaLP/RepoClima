@@ -1041,7 +1041,7 @@ test("demonstration presets simulate a storm on the route and drive through it",
     timeout: 20_000,
   });
   await page.getByRole("button", { name: "Iniciar trajeto" }).click();
-  await expect(page.getByText("Trovoadas no caminho")).toBeVisible();
+  await expect(page.getByText("Tempestade no caminho")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Demonstração" }),
   ).toBeVisible();

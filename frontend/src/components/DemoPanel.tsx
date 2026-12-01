@@ -72,7 +72,7 @@ export function DemoPanel({ onClose }: { onClose: () => void }) {
           ["rain-middle", "Chuva só no meio"],
           ["rain-destination", "Chuva só no destino"],
           ["storm", "Tempestade no meio da rota"],
-          ["disagree", "Fontes divergem"],
+          ["disagree", "Previsão diverge do radar"],
           ["unknown", "Sem dados de clima"],
           ["dry", "Tempo seco"],
         ]}

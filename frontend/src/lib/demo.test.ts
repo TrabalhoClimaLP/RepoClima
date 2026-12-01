@@ -91,7 +91,7 @@ describe("demonstration mode", () => {
     setDemoEnabled(true);
     setDemoOptions({ weather: "storm" });
     const conditions = plan().weather.map((s) => s.weather!.condition);
-    expect(conditions[5]).toBe("Trovoadas");
+    expect(conditions[5]).toBe("Tempestade");
     expect(plan().weather[5].weather!.code).toBeGreaterThanOrEqual(95);
     expect(conditions[2]).toBe("Chuva");
     expect(conditions[0]).toBe("Entre nuvens");
@@ -103,6 +103,8 @@ describe("demonstration mode", () => {
     const sample = plan().weather[3].weather!;
     expect(sample.raining).toBe(false);
     expect(sample.rain_consensus).toBe("disagree");
+    expect(sample.precipitation_mm).toBe(0);
+    expect(sample.rain_sources).toEqual(["Open-Meteo", "RainViewer"]);
     setDemoOptions({ weather: "unknown" });
     expect(plan().weather.every((s) => s.weather === null)).toBe(true);
   });
