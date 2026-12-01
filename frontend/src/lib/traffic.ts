@@ -47,3 +47,100 @@ export function trafficSummary(report: TrafficReport | null, now = Date.now()) {
     return "Lentidão em trechos consultados";
   return "Fluxo livre nos trechos consultados";
 }
+
+type LonLat = [number, number] | number[];
+const EARTH_M = 6_371_008.8;
+
+// Metres east/north of `origin`, accurate enough over the few kilometres of a
+// traffic segment.
+function toMetres(point: LonLat, origin: LonLat) {
+  const rad = Math.PI / 180;
+  return [
+    (point[0] - origin[0]) * rad * EARTH_M * Math.cos(origin[1] * rad),
+    (point[1] - origin[1]) * rad * EARTH_M,
+  ];
+}
+function distanceToLine(point: LonLat, line: LonLat[]) {
+  let best = Infinity;
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = toMetres(line[i - 1], point);
+    const [bx, by] = toMetres(line[i], point);
+    const dx = bx - ax,
+      dy = by - ay;
+    const t =
+      dx || dy
+        ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy)))
+        : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return best;
+}
+
+// TomTom reports traffic for a whole road segment, which often runs past the
+// turn where the route leaves it. Keep only the stretches of the route itself
+// that lie on the segment, so the colour follows the route line exactly.
+// TomTom and OpenStreetMap draw roads a few metres apart, and the two
+// carriageways of a road like the Eixão are 20-30 m apart, hence 25 m; a road
+// that only crosses the route stays within that for about 50 m, hence 60 m.
+export function routeStretchesAlong(
+  route: LonLat[],
+  segment: LonLat[],
+  toleranceM = 25,
+  stepM = 8,
+  minLengthM = 60,
+): number[][][] {
+  if (route.length < 2 || segment.length < 2) return [];
+  const stretches: number[][][] = [];
+  let current: number[][] = [];
+  let currentM = 0;
+  const close = () => {
+    if (current.length >= 2 && currentM >= minLengthM) stretches.push(current);
+    current = [];
+    currentM = 0;
+  };
+  const visit = (point: number[], stepFromPrevious: number) => {
+    if (distanceToLine(point, segment) <= toleranceM) {
+      if (current.length) currentM += stepFromPrevious;
+      current.push(point);
+    } else close();
+  };
+  visit([route[0][0], route[0][1]], 0);
+  for (let i = 1; i < route.length; i++) {
+    const a = route[i - 1],
+      b = route[i];
+    const [ex, ey] = toMetres(b, a);
+    const length = Math.hypot(ex, ey);
+    // Long straight edges have no vertices in between: sample them densely so a
+    // segment that covers only their middle is still found.
+    const steps = Math.max(1, Math.ceil(length / stepM));
+    for (let s = 1; s <= steps; s++) {
+      const f = s / steps;
+      visit(
+        [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f],
+        length / steps,
+      );
+    }
+  }
+  close();
+  return stretches;
+}
+
+// Traffic drawn on the route, clipped to the route itself.
+export function routeTrafficFeatures(
+  report: TrafficReport | null,
+  route: LonLat[] | undefined,
+  now = Date.now(),
+) {
+  if (!report || !route || route.length < 2) return [];
+  return report.samples
+    .filter((s) => freshTrafficSample(s, now))
+    .flatMap((s) =>
+      routeStretchesAlong(route, s.flow!.geometry.coordinates).map(
+        (coordinates) => ({
+          type: "Feature" as const,
+          properties: { severity: s.flow!.severity },
+          geometry: { type: "LineString" as const, coordinates },
+        }),
+      ),
+    );
+}
