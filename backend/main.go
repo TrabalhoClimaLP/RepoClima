@@ -155,6 +155,7 @@ type API struct {
 	radarCache                                  *Radar
 	radarExpires                                time.Time
 	now                                         func() time.Time
+	overpass                                    *overpassSearch
 }
 
 func newAPI() *API {
@@ -166,6 +167,7 @@ func newAPI() *API {
 		weatherCache: make(map[string]weatherCacheEntry), placesCache: make(map[string]placeCacheEntry),
 		metURL: env("MET_URL", "https://api.met.no"), metCache: make(map[string]metForecast), metPending: make(map[string]chan struct{}),
 		weatherTimeout: 8 * time.Second,
+		overpass:       newOverpassSearch(),
 	}
 	a.traffic = newTrafficClient(a)
 
@@ -215,6 +217,7 @@ func (a *API) handler(webDir string) http.Handler {
 	mux.HandleFunc("GET /api/places", a.places)
 	mux.HandleFunc("GET /api/places/{id}", a.placeDetails)
 	mux.HandleFunc("GET /api/places/suggest", a.suggestPlaces)
+	mux.HandleFunc("GET /api/places/nearby", a.nearbyPlaces)
 	mux.HandleFunc("GET /api/weather", a.currentWeather)
 	mux.HandleFunc("POST /api/weather/route", a.refreshRouteWeather)
 	mux.HandleFunc("GET /api/radar", a.radar)
