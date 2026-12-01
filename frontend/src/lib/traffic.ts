@@ -125,7 +125,9 @@ export function routeStretchesAlong(
   return stretches;
 }
 
-// Traffic drawn on the route, clipped to the route itself.
+// Traffic drawn on the route, like a navigation app: the route stays blue where
+// traffic is free and turns yellow, orange or red only where it is slow, heavy
+// or closed, clipped to the route itself.
 export function routeTrafficFeatures(
   report: TrafficReport | null,
   route: LonLat[] | undefined,
@@ -133,7 +135,7 @@ export function routeTrafficFeatures(
 ) {
   if (!report || !route || route.length < 2) return [];
   return report.samples
-    .filter((s) => freshTrafficSample(s, now))
+    .filter((s) => freshTrafficSample(s, now) && s.flow!.severity !== "free")
     .flatMap((s) =>
       routeStretchesAlong(route, s.flow!.geometry.coordinates).map(
         (coordinates) => ({
