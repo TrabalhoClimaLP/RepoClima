@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"strings"
 	"sync"
@@ -204,43 +205,74 @@ func (h metHour) raining() bool {
 }
 
 // Regra de consenso (issue #27), determinística:
-//   - duas fontes: só há chuva se as duas indicarem chuva; divergência não é chuva;
-//   - uma fonte: vale o que ela indica, marcada como "single";
-//   - nenhuma: dado desconhecido (nil).
+//   - radar mostra chuva no ponto: há chuva, mesmo que os modelos discordem;
+//   - dois modelos: só há chuva se os dois indicarem chuva; divergência não é chuva;
+//   - um modelo: vale o que ele indica, marcado como "single";
+//   - nenhum modelo: dado desconhecido (nil), porque o radar não dá temperatura.
 //
 // Dado da fonte principal com mais de 30 minutos não participa.
-func consolidate(primary *WeatherData, second *metHour, now time.Time) *WeatherData {
-	if primary != nil && now.Sub(primary.At) > maxWeatherAge {
-		primary = nil
+// Regra da chuva: o radar (observação, quadro de até 30 min) decide se chove e
+// com que intensidade, como a imagem do mapa mostra; o Open-Meteo (previsão de
+// 15 em 15 min) dá a temperatura e o céu quando não chove, e decide sozinho
+// quando não há radar. O MET Norway, que só atualiza de hora em hora, não vota:
+// é a reserva quando o Open-Meteo não responde. Divergência = radar e previsão
+// discordam sobre a chuva; vale o radar.
+func consolidate(primary *WeatherData, second *metHour, obs radarObs, now time.Time) *WeatherData {
+	data := modelWeather(primary, second, now)
+	if data == nil {
+		return nil // o radar sozinho não informa temperatura nem céu
 	}
-	switch {
-	case primary != nil && second != nil:
-		data := *primary
-		data.Raining = primary.Raining && second.raining()
-		data.Condition = condition(data.Code, data.Raining)
-		data.RainSources = []string{primarySource, metSource}
-		data.RainConsensus = consensusAgree
-		if primary.Raining != second.raining() {
-			data.RainConsensus = consensusSplit
-		}
-		return &data
-	case primary != nil:
-		data := *primary
-		data.RainSources = []string{primarySource}
+	model := data.Source
+	if obs.sky == radarUnknown {
+		data.RainSources = []string{model}
 		data.RainConsensus = consensusOne
-		return &data
-	case second != nil:
-		code, ok := metCode(second.symbol)
-		if !ok {
-			return nil
-		}
-		raining := second.raining()
-		return &WeatherData{
-			TemperatureC: second.tempC, Code: code, Condition: condition(code, raining),
-			PrecipitationMM: second.mm, Raining: raining, IntervalS: 3600,
-			IsDay: !strings.HasSuffix(second.symbol, "_night"), At: second.start, Source: metSource,
-			RainSources: []string{metSource}, RainConsensus: consensusOne,
-		}
+		return data
 	}
-	return nil
+	data.RainSources = []string{model, radarSource}
+	radarRaining := obs.sky == radarRain
+	data.RainConsensus = consensusAgree
+	if radarRaining != data.Raining {
+		data.RainConsensus = consensusSplit
+	}
+	data.Raining = radarRaining
+	if radarRaining {
+		code, cond, mmh := radarIntensity(obs.strength)
+		if data.Code >= 95 { // trovoada prevista: o radar não vê raios
+			code, cond = data.Code, condition(data.Code, true)
+		}
+		data.Code, data.Condition = code, cond
+		interval := float64(max(data.IntervalS, 900))
+		data.PrecipitationMM = max(data.PrecipitationMM, math.Round(mmh*interval/3600*10)/10)
+		return data
+	}
+	if data.Code >= 51 && !snowCode(data.Code) {
+		data.Code = 3 // previsão de chuva sem eco no radar: nublado
+	}
+	data.PrecipitationMM = 0
+	data.Condition = condition(data.Code, false)
+	if obs.sky == radarEcho && (data.Condition == "Céu limpo" || data.Condition == "Entre nuvens") {
+		data.Condition = "Nublado"
+	}
+	return data
+}
+
+// A previsão do ponto: o Open-Meteo, se recente; senão o MET Norway.
+func modelWeather(primary *WeatherData, second *metHour, now time.Time) *WeatherData {
+	if primary != nil && now.Sub(primary.At) <= maxWeatherAge {
+		data := *primary
+		return &data
+	}
+	if second == nil {
+		return nil
+	}
+	code, ok := metCode(second.symbol)
+	if !ok {
+		return nil
+	}
+	raining := second.raining()
+	return &WeatherData{
+		TemperatureC: second.tempC, Code: code, Condition: condition(code, raining),
+		PrecipitationMM: second.mm, Raining: raining, IntervalS: 3600,
+		IsDay: !strings.HasSuffix(second.symbol, "_night"), At: second.start, Source: metSource,
+	}
 }

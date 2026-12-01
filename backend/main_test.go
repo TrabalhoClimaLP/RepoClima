@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// Os testes não consultam a segunda fonte real; os de consenso apontam
-// metURL para um servidor local.
-func init() { os.Setenv("MET_URL", "off") }
+// Os testes não consultam a segunda fonte nem o radar reais; os de consenso
+// apontam essas URLs para servidores locais.
+func init() { os.Setenv("MET_URL", "off"); os.Setenv("RADAR_URL", "off") }
 
 func weatherJSON(visibility bool) string {
 	// O provedor simulado responde com a hora atual: dado antigo não vale.
