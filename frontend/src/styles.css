@@ -3200,6 +3200,21 @@ button:active:not(:disabled) {
 .route-closure-note svg {
   flex-shrink: 0;
 }/* Resultados da busca como pinos no mapa, no estilo dos apps de mapa. */
+.show-on-map {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  margin: 4px 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #203441;
+  border: 1px solid #497c9966;
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+}
 .place-pin {
   display: flex;
   flex-direction: column;

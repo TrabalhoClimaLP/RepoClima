@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, Clock3, LocateFixed, MapPin, Search } from "lucide-react";
+import {
+  ArrowRight,
+  Clock3,
+  LocateFixed,
+  Map as MapIcon,
+  MapPin,
+  Search,
+} from "lucide-react";
 import type { Coordinate, Place } from "../types";
 import { searchPlaces, suggestPlaces } from "../lib/api";
 import { readPlaces } from "../lib/storage";
@@ -14,6 +21,7 @@ export function DestinationSearch({
   onChoose,
   onClose,
   onPickMap,
+  onShowOnMap,
 }: {
   center: Coordinate;
   located: boolean;
@@ -21,6 +29,7 @@ export function DestinationSearch({
   onChoose: (place: Place) => void;
   onClose: () => void;
   onPickMap: () => void;
+  onShowOnMap: (places: Place[], query: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Place[]>([]);
@@ -176,6 +185,16 @@ export function DestinationSearch({
         <p className="inline-message" role="status">
           Encontrando seu próximo destino…
         </p>
+      )}
+      {results.length > 0 && !busy && (
+        <button
+          type="button"
+          className="show-on-map"
+          onClick={() => onShowOnMap(results, query.trim())}
+        >
+          <MapIcon size={17} />
+          Ver no mapa
+        </button>
       )}
       <div
         className="place-list"
