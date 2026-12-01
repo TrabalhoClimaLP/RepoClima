@@ -21,7 +21,7 @@ describe("unified map legend", () => {
     }
   });
 
-  it("aligns translucent rain tiers with radarMask 15 dBZ threshold", () => {
+  it("aligns translucent rain tiers with the radarMask rain threshold", () => {
     const weak = RAIN_LEGEND_ITEMS.find((item) => item.id === "weak_echo");
     expect(weak).toBeDefined();
     expect(weak!.activeRain).toBe(false);

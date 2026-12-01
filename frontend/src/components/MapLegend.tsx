@@ -160,7 +160,7 @@ export function MapLegend(props: Props) {
                 ? "Radar indisponível no momento."
                 : props.radarFrame
                   ? props.radarLive
-                    ? `Quadro ${formatTime(props.radarFrame.time * 1000)} · eco bege (< 15 dBZ) mostra apenas a mancha.`
+                    ? `Quadro ${formatTime(props.radarFrame.time * 1000)} · eco cinza (< 10 dBZ) mostra apenas a mancha.`
                     : `Quadro histórico (${formatTime(props.radarFrame.time * 1000)}) · exibindo apenas a mancha.`
                   : "Conectando ao radar de precipitação…"}
             </p>

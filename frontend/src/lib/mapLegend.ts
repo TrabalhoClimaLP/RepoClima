@@ -11,7 +11,7 @@ export interface TrafficLegendItem {
 }
 
 export interface RainLegendItem {
-  id: "weak_echo" | "light" | "moderate" | "heavy" | "intense";
+  id: "weak_echo" | "drizzle" | "light" | "moderate" | "heavy" | "intense";
   label: string;
   detail: string;
   rgb: [number, number, number];
@@ -29,16 +29,26 @@ export const TRAFFIC_LEGEND_ITEMS: TrafficLegendItem[] = (
 }));
 
 // Cores alinhadas à escala Universal Blue (scheme 2) de radarMask.ts.
-// Tons bege (< 15 dBZ) são eco fraco e não geram gotas animadas.
+// Os cinzas (< 10 dBZ) são eco fraco que não chega ao chão; a partir do bege
+// claro já é garoa, que gera gotas e conta como chuva no servidor.
 export const RAIN_LEGEND_ITEMS: RainLegendItem[] = [
   {
     id: "weak_echo",
     label: "Eco fraco",
-    detail: "< 15 dBZ · sem gotas",
-    rgb: [206, 192, 135],
-    overlayColor: "rgba(206, 192, 135, 0.36)",
-    borderColor: "rgba(222, 208, 151, 0.65)",
+    detail: "< 10 dBZ · sem chuva",
+    rgb: [130, 123, 105],
+    overlayColor: "rgba(130, 123, 105, 0.36)",
+    borderColor: "rgba(160, 150, 125, 0.65)",
     activeRain: false,
+  },
+  {
+    id: "drizzle",
+    label: "Garoa",
+    detail: "Chuva fraca",
+    rgb: [206, 192, 135],
+    overlayColor: "rgba(206, 192, 135, 0.4)",
+    borderColor: "rgba(222, 208, 151, 0.75)",
+    activeRain: true,
   },
   {
     id: "light",

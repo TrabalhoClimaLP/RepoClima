@@ -3412,3 +3412,9 @@ button:active:not(:disabled) {
 .map-results-clear:focus-visible {
   background: #284252;
 }
+/* Avisos (por exemplo, nenhuma rota seca) em amarelo; confirmações seguem verdes. */
+.toast.is-warning {
+  background: #4a3a14f2;
+  border-color: #c9a24a;
+  color: #f5dfa8;
+}

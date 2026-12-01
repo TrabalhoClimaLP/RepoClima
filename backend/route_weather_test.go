@@ -160,13 +160,15 @@ func consensusAPI(t *testing.T, primary, second *sourceMock) *API {
 	return a
 }
 
-func TestConsensusBetweenTwoSources(t *testing.T) {
+// Sem radar (desligado nos testes), o Open-Meteo decide sozinho; o MET Norway,
+// que só atualiza de hora em hora, não vota e só é a reserva.
+func TestOpenMeteoDecidesAndMetNorwayIsOnlyAFallback(t *testing.T) {
 	hour := time.Now().Truncate(time.Hour)
 	wet := func(r *http.Request) string { return openMeteoJSON(r, 61, 1.2) }
 	dry := func(r *http.Request) string { return openMeteoJSON(r, 3, 0) }
 	metWet := func(*http.Request) string { return metJSON("rain", 2, hour) }
 	metDry := func(*http.Request) string { return metJSON("cloudy_day", 0, hour) }
-	both := []string{"Open-Meteo", "MET Norway"}
+	om := []string{"Open-Meteo"}
 	for _, tc := range []struct {
 		name            string
 		primary, second *sourceMock
@@ -176,10 +178,10 @@ func TestConsensusBetweenTwoSources(t *testing.T) {
 		sources         []string
 		source          string
 	}{
-		{"as duas indicam chuva", &sourceMock{body: wet}, &sourceMock{body: metWet}, true, true, "Chuva", "agree", both, "Open-Meteo"},
-		{"as duas indicam tempo seco", &sourceMock{body: dry}, &sourceMock{body: metDry}, true, false, "Nublado", "agree", both, "Open-Meteo"},
-		{"só a principal indica chuva", &sourceMock{body: wet}, &sourceMock{body: metDry}, true, false, "Nublado", "disagree", both, "Open-Meteo"},
-		{"só a segunda indica chuva", &sourceMock{body: dry}, &sourceMock{body: metWet}, true, false, "Nublado", "disagree", both, "Open-Meteo"},
+		{"as duas indicam chuva", &sourceMock{body: wet}, &sourceMock{body: metWet}, true, true, "Chuva", "single", om, "Open-Meteo"},
+		{"as duas indicam tempo seco", &sourceMock{body: dry}, &sourceMock{body: metDry}, true, false, "Nublado", "single", om, "Open-Meteo"},
+		{"só o Open-Meteo indica chuva: vale ele", &sourceMock{body: wet}, &sourceMock{body: metDry}, true, true, "Chuva", "single", om, "Open-Meteo"},
+		{"só o MET Norway indica chuva: não vota", &sourceMock{body: dry}, &sourceMock{body: metWet}, true, false, "Nublado", "single", om, "Open-Meteo"},
 		{"segunda fonte fora do ar", &sourceMock{body: wet}, &sourceMock{status: 500}, true, true, "Chuva", "single", []string{"Open-Meteo"}, "Open-Meteo"},
 		{"segunda fonte com resposta inválida", &sourceMock{body: wet}, &sourceMock{body: func(*http.Request) string { return `{"properties":{}}` }}, true, true, "Chuva", "single", []string{"Open-Meteo"}, "Open-Meteo"},
 		{"segunda fonte só com horas passadas", &sourceMock{body: wet}, &sourceMock{body: func(*http.Request) string { return metJSON("cloudy", 0, hour.Add(-5*time.Hour)) }}, true, true, "Chuva", "single", []string{"Open-Meteo"}, "Open-Meteo"},
@@ -232,7 +234,7 @@ func TestSourcesRunInParallelAndSlowSourceDegrades(t *testing.T) {
 	defer second.Close()
 	a := newAPI()
 	a.weatherURL, a.metURL, a.weatherTimeout = primary.URL, second.URL, 3*time.Second
-	if w := a.weatherPool(context.Background(), []WeatherSample{{Position: Coordinate{Lat: 1, Lon: 1}}})[0].Weather; w == nil || w.RainConsensus != "agree" {
+	if w := a.weatherPool(context.Background(), []WeatherSample{{Position: Coordinate{Lat: 1, Lon: 1}}})[0].Weather; w == nil || w.Source != "Open-Meteo" || !w.Raining {
 		t.Fatal("as fontes não foram consultadas em paralelo")
 	}
 
@@ -268,7 +270,7 @@ func TestConsolidatedCacheIsSharedWithoutRaces(t *testing.T) {
 	}
 	for range 8 {
 		for _, s := range <-done {
-			if s.Weather == nil || !s.Weather.Raining || s.Weather.RainConsensus != "agree" {
+			if s.Weather == nil || !s.Weather.Raining || s.Weather.RainConsensus != "single" {
 				t.Fatal("consulta concorrente sem consenso", s.Error)
 			}
 		}
@@ -278,7 +280,7 @@ func TestConsolidatedCacheIsSharedWithoutRaces(t *testing.T) {
 	}
 	before := primary.hits.Load() + second.hits.Load()
 	for _, s := range a.weatherPool(context.Background(), samples) {
-		if s.Weather == nil || s.Weather.RainConsensus != "agree" {
+		if s.Weather == nil || s.Weather.RainConsensus != "single" {
 			t.Fatal("cache não guardou o resultado consolidado")
 		}
 	}
@@ -299,15 +301,15 @@ func TestConsolidatedCacheIsSharedWithoutRaces(t *testing.T) {
 func TestStalePrimaryDataDoesNotVote(t *testing.T) {
 	now := time.Now()
 	old := &WeatherData{Code: 61, Raining: true, PrecipitationMM: 2, At: now.Add(-2 * time.Hour), Source: "Open-Meteo"}
-	if consolidate(old, nil, now) != nil {
+	if consolidate(old, nil, radarObs{}, now) != nil {
 		t.Fatal("dado antigo foi aceito como atual")
 	}
 	dry := &metHour{start: now.Truncate(time.Hour), symbol: "cloudy_night", mm: 0, tempC: 20}
-	w := consolidate(old, dry, now)
+	w := consolidate(old, dry, radarObs{}, now)
 	if w == nil || w.Raining || w.Source != "MET Norway" || w.RainConsensus != "single" || w.IsDay {
 		t.Fatal("dado antigo participou do consenso")
 	}
-	if consolidate(nil, &metHour{start: now, symbol: "simbolo_novo", mm: 0}, now) != nil {
+	if consolidate(nil, &metHour{start: now, symbol: "simbolo_novo", mm: 0}, radarObs{}, now) != nil {
 		t.Fatal("símbolo desconhecido virou condição inventada")
 	}
 	if (metHour{symbol: "snow", mm: 1}).raining() {

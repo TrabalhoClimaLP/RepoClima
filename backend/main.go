@@ -87,7 +87,7 @@ type WeatherData struct {
 	IsDay           bool       `json:"is_day"`
 	At              time.Time  `json:"at"`
 	Source          string     `json:"source"`
-	// Fontes que opinaram sobre a chuva e o resultado: agree, disagree ou single.
+	// Fontes que decidiram a chuva e o resultado: agree, disagree ou single.
 	RainSources   []string `json:"rain_sources"`
 	RainConsensus string   `json:"rain_consensus"`
 }
@@ -160,6 +160,9 @@ type API struct {
 	radarCache                                  *Radar
 	radarExpires                                time.Time
 	now                                         func() time.Time
+	radarTileMu                                 sync.Mutex
+	radarTileFrame                              string
+	radarTiles                                  map[string]*radarTile
 }
 
 func newAPI() *API {
@@ -170,7 +173,7 @@ func newAPI() *API {
 		geocodingURL: env("GEOCODING_URL", "https://nominatim.openstreetmap.org"), radarURL: env("RADAR_URL", "https://api.rainviewer.com/public/weather-maps.json"),
 		weatherCache: make(map[string]weatherCacheEntry), placesCache: make(map[string]placeCacheEntry),
 		metURL: env("MET_URL", "https://api.met.no"), metCache: make(map[string]metForecast), metPending: make(map[string]chan struct{}),
-		weatherTimeout: 8 * time.Second,
+		weatherTimeout: 8 * time.Second, radarTiles: make(map[string]*radarTile),
 	}
 	a.traffic = newTrafficClient(a)
 
@@ -1131,30 +1134,11 @@ func (a *API) placeDetails(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) radar(w http.ResponseWriter, r *http.Request) {
-	a.radarMu.Lock()
-	defer a.radarMu.Unlock()
-	if a.radarCache != nil && time.Now().Before(a.radarExpires) {
-		respond(w, 200, a.radarCache)
+	data, message := a.radarManifest(r.Context())
+	if data == nil {
+		fail(w, 502, "radar_unavailable", message)
 		return
 	}
-	var data Radar
-	if err := a.get(r.Context(), a.radarURL, &data); err != nil {
-		fail(w, 502, "radar_unavailable", "Radar indisponível. A rota continua disponível.")
-		return
-	}
-	host, err := url.Parse(data.Host)
-	if err != nil || host.Scheme != "https" || !strings.HasSuffix(host.Hostname(), ".rainviewer.com") || len(data.Radar.Past) == 0 {
-		fail(w, 502, "radar_unavailable", "Nenhum quadro de radar disponível.")
-		return
-	}
-	for _, frame := range data.Radar.Past {
-		if !strings.HasPrefix(frame.Path, "/v2/radar/") || strings.ContainsAny(frame.Path, "?#") || frame.Time <= 0 {
-			fail(w, 502, "radar_unavailable", "Quadro de radar inválido.")
-			return
-		}
-	}
-	a.radarCache = &data
-	a.radarExpires = time.Now().Add(3 * time.Minute)
 	respond(w, 200, data)
 }
 func radians(d float64) float64 { return d * math.Pi / 180 }
