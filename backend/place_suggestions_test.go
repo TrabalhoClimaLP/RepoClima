@@ -20,6 +20,8 @@ func suggestionTestAPI(address string) *API {
 	a := newAPI()
 	a.suggestions.url = address
 	a.suggestions.key = "test-search-key"
+	// Travel times come from OSRM; tests that need them start their own mock.
+	a.osrmURL = "http://127.0.0.1:1"
 	return a
 }
 

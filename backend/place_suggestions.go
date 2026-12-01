@@ -154,7 +154,7 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	}
 	key := fmt.Sprintf("%s|%.4f|%.4f", cacheQuery, p.Lat, p.Lon)
 	if cached, ok := s.cache[key]; ok && time.Now().Before(cached.expires) {
-		respond(w, 200, cached.places[:min(limit, len(cached.places))])
+		respond(w, 200, withOpeningStatus(cached.places[:min(limit, len(cached.places))], time.Now()))
 		return
 	}
 	if wait := time.Until(s.next); wait > 0 {
@@ -175,6 +175,7 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 		radius = 0
 	}
 	query := url.Values{"key": {s.key}, "lat": {fmt.Sprint(p.Lat)}, "lon": {fmt.Sprint(p.Lon)}, "limit": {"50"}, "language": {"pt-BR"}, "countrySet": {"BR"}}
+	query.Set("openingHours", "nextSevenDays")
 	if radius > 0 {
 		query.Set("radius", fmt.Sprint(radius))
 	}
@@ -190,8 +191,9 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 			Type     string      `json:"type"`
 			Position *Coordinate `json:"position"`
 			POI      struct {
-				Name        string `json:"name"`
-				CategorySet []struct {
+				OpeningHours *tomtomOpeningHours `json:"openingHours"`
+				Name         string              `json:"name"`
+				CategorySet  []struct {
 					ID int `json:"id"`
 				} `json:"categorySet"`
 			} `json:"poi"`
@@ -248,7 +250,7 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		seen[id] = true
-		places = append(places, Place{Name: name, Address: address, Position: point})
+		places = append(places, Place{Name: name, Address: address, Position: point, openRanges: result.POI.OpeningHours.openRanges()})
 	}
 	sort.SliceStable(places, func(i, j int) bool { return distance(p, places[i].Position) < distance(p, places[j].Position) })
 	if len(places) > maxSuggestions {
@@ -257,6 +259,22 @@ func (a *API) suggestPlaces(w http.ResponseWriter, r *http.Request) {
 	if len(s.cache) >= 200 {
 		clear(s.cache)
 	}
+	// One OSRM /table call gives the drive to every place, so the status says
+	// whether each one is open on arrival. Without it the status uses now.
+	dests := make([]Coordinate, len(places))
+	for i, place := range places {
+		dests[i] = place.Position
+	}
+	travelCtx, cancelTravel := context.WithTimeout(r.Context(), 3*time.Second)
+	if durations, err := a.travelTimes(travelCtx, p, dests); err == nil {
+		for i, d := range durations {
+			if d != nil {
+				seconds := *d
+				places[i].DurationS = &seconds
+			}
+		}
+	}
+	cancelTravel()
 	s.cache[key] = placeCacheEntry{places: places, expires: time.Now().Add(10 * time.Minute)}
-	respond(w, 200, places[:min(limit, len(places))])
+	respond(w, 200, withOpeningStatus(places[:min(limit, len(places))], time.Now()))
 }
