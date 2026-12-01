@@ -11,6 +11,7 @@ import {
   CalendarClock,
   Check,
   ChevronRight,
+  Clock3,
   CloudRain,
   CarFront,
   Compass,
@@ -961,20 +962,21 @@ export default function App() {
           </div>
         )}
         {mapResults && screen === "home" && !picking && (
-          <div className="pick-banner map-results-banner" role="status">
-            <MapPin size={19} />
-            <span>
-              {mapResults.places.length === 1
-                ? "1 resultado"
-                : `${mapResults.places.length} resultados`}{" "}
-              para “{mapResults.query}” · toque num pino
-            </span>
+          <div className="map-results-panel" role="status">
+            <div className="map-results-copy">
+              <strong>
+                {mapResults.places.length === 1
+                  ? `Exibindo 1 resultado para “${mapResults.query}”.`
+                  : `Exibindo ${mapResults.places.length} resultados para “${mapResults.query}”.`}
+              </strong>
+              <span>Toque em um pino para traçar sua rota.</span>
+            </div>
             <button
-              className="icon-button"
+              type="button"
+              className="map-results-clear"
               onClick={() => setMapResults(null)}
-              aria-label="Limpar resultados do mapa"
             >
-              <X size={19} />
+              Limpar resultados da tela
             </button>
           </div>
         )}
@@ -1129,6 +1131,26 @@ export default function App() {
                 {formatTime(Date.now() + journey.route.duration_s * 1000)}
               </span>
             </div>
+            {destination.status === "FECHADO" && (
+              <div className="route-closure-note" role="status">
+                <Clock3 size={16} />
+                <span>
+                  Este local estará <strong>fechado</strong> no horário previsto
+                  de chegada (
+                  {formatTime(Date.now() + journey.route.duration_s * 1000)}).
+                </span>
+              </div>
+            )}
+            {destination.status === "FECHANDO_EM_BREVE" && (
+              <div className="route-closure-note" role="status">
+                <Clock3 size={16} />
+                <span>
+                  Atenção: o estabelecimento fecha pouco depois da sua chegada
+                  prevista (
+                  {formatTime(Date.now() + journey.route.duration_s * 1000)}).
+                </span>
+              </div>
+            )}
             <div id="route-sheet-details" hidden={sheetCollapsed}>
               <button
                 type="button"

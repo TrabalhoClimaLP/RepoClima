@@ -20,6 +20,8 @@ func suggestionTestAPI(address string) *API {
 	a := newAPI()
 	a.suggestions.url = address
 	a.suggestions.key = "test-search-key"
+	// Travel times come from OSRM; tests that need them start their own mock.
+	a.osrmURL = "http://127.0.0.1:1"
 	return a
 }
 
@@ -120,7 +122,7 @@ func TestSuggestionsRestrictLocalityNormalizeAndCache(t *testing.T) {
 		if r.URL.Path != "/search/2/nearbySearch/.json" || q.Get("categorySet") != "7332005" || q.Get("q") != "" {
 			t.Errorf("generic market must search category, not literal name: %s", r.URL.Path)
 		}
-		if q.Get("lat") != "-15.7939" || q.Get("lon") != "-47.8828" || q.Get("radius") != "5000" || q.Get("limit") != "50" || q.Get("key") != "test-search-key" {
+		if q.Get("lat") != "-15.7939" || q.Get("lon") != "-47.8828" || q.Get("radius") != "5000" || q.Get("limit") != "100" || q.Get("key") != "test-search-key" {
 			t.Error("missing category, region, location or credential")
 		}
 		if !strings.HasPrefix(r.UserAgent(), "Paondi/") {
@@ -294,7 +296,7 @@ func TestSuggestionsMaxReturnsMorePinsFromOneQuery(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("map pins must reuse the cached answer: %d calls", calls.Load())
 	}
-	for _, bad := range []string{"0", "31", "abc"} {
+	for _, bad := range []string{"0", "61", "abc"} {
 		if r := call(t, handler, "GET", base+"&max="+bad, ""); r.Code != 400 {
 			t.Errorf("max=%s accepted: %d", bad, r.Code)
 		}
