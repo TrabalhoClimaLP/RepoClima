@@ -49,11 +49,11 @@ export function AppMenu({
         <button onClick={() => open(onSearch)}>
           <Search size={20} />
           Buscar destino
+        </button>
         <button onClick={() => open(onAppointments)}>
           <CalendarClock size={20} />
           Compromissos e alertas{" "}
           {alertCount > 0 && <span>{alertCount}</span>}
-        </button>
         </button>
         <button onClick={() => open(onSaved)}>
           <Bookmark size={20} />

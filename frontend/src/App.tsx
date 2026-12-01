@@ -106,7 +106,6 @@ export default function App() {
   const [weatherBusy, setWeatherBusy] = useState(false);
   const [weatherCheckedAt, setWeatherCheckedAt] = useState<number | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchLocating, setSearchLocating] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [sheetCollapsed, setSheetCollapsed] = useState(false);
   const [library, setLibrary] = useState<"saved" | "recent" | null>(null);
@@ -203,7 +202,6 @@ export default function App() {
     }
   }, [driving, picking, searchOpen, menuOpen, radarOpen, trafficOpen]);
   useEffect(() => {
-    setSearchLocating(searchOpen);
     if (!searchOpen) return;
     let active = true;
     // Bias suggestions automatically; routing still requests its own precise fix.
@@ -219,7 +217,7 @@ export default function App() {
         /* Searching remains available around the visible map. */
       })
       .finally(() => {
-        if (active) setSearchLocating(false);
+        
       });
     return () => {
       active = false;
@@ -1286,7 +1284,6 @@ export default function App() {
           <DestinationSearch
             center={position ?? viewCenter}
             located={!!position}
-            locating={searchLocating}
             onChoose={(place) => void chooseDestination(place)}
             onClose={() => setSearchOpen(false)}
             onPickMap={() => {
